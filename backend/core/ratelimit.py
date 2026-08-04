@@ -1,36 +1,42 @@
+"""Rate-limit tier selection and bucket-key helpers."""
+
+import logging
+
 import jwt
 from fastapi import Request
+from slowapi.util import get_remote_address
+
 from backend.config.settings import settings
-import logging
+
 
 logger = logging.getLogger(__name__)
 
-def get_user_rate_limit(request: Request) -> str:
-    """
-    Returns the appropriate rate limit string for the user based on their tier.
-    Reads the JWT from the Authorization header to avoid DB lookups on every request.
-    """
-    auth_header = request.headers.get("Authorization")
-    if not auth_header or not auth_header.startswith("Bearer "):
-        return settings.RATE_LIMIT_FREE
 
-    token = auth_header.split(" ")[1]
+def get_rate_limit_key(request: Request) -> str:
+    """Return a rate-limit bucket key containing the user's tier and identity."""
+    authorization = request.headers.get("Authorization")
+    if not authorization or not authorization.startswith("Bearer "):
+        return f"FREE:{get_remote_address(request)}"
+
+    token = authorization.split(" ", 1)[1]
     try:
-        # Decode without verifying expiration just for rate limit tiering (saves time)
-        # We rely on FastAPI dependencies to actually enforce token validity.
+        # Signature verification stays off here: auth validates the token separately.
         payload = jwt.decode(token, options={"verify_signature": False})
-        
-        is_admin = payload.get("is_admin", False)
-        if is_admin:
-            return settings.RATE_LIMIT_ADMIN
-            
-        tier = payload.get("tier", "FREE")
-        if tier == "PRO":
-            return settings.RATE_LIMIT_PRO
-        elif tier == "PRO_LITE":
-            return settings.RATE_LIMIT_PRO_LITE
-            
-        return settings.RATE_LIMIT_FREE
+        tier = "ADMIN" if payload.get("is_admin") else payload.get("tier") or "FREE"
+        identity = payload.get("sub") or get_remote_address(request)
+        return f"{tier}:{identity}"
     except Exception as e:
         logger.debug(f"Rate limit JWT parse error: {e}")
-        return settings.RATE_LIMIT_FREE
+        return f"FREE:{get_remote_address(request)}"
+
+
+def get_user_rate_limit(key: str) -> str:
+    """Return the rate limit appropriate for the tier encoded in a bucket key."""
+    tier = key.split(":", 1)[0]
+    if tier == "ADMIN":
+        return settings.RATE_LIMIT_ADMIN
+    if tier == "PRO":
+        return settings.RATE_LIMIT_PRO
+    if tier == "PRO_LITE":
+        return settings.RATE_LIMIT_PRO_LITE
+    return settings.RATE_LIMIT_FREE
