@@ -37,3 +37,16 @@ Full transcripts live elsewhere: architect side = Claude Code session history; e
 - Codex (round 2): fixed both, and additionally caught that `test_ratelimit.py` carried the same bad import.
 - Review: **verified pass.** Suite: **39 passed, 4 skipped, 0 failed** (was 31/3/1). Beyond the suite, ran a direct probe: an authenticated `POST /api/v1/analyze` now returns the route's *own* catch-all 500 (DB unavailable locally) instead of the slowapi `TypeError`, proving execution reaches the route body. Confirmed slowapi takes the `key` branch and `PRO` resolves to `30/minute`.
 - Note for future rounds: this Codex version rejects `-C`/`-s` placed after `resume`. Global flags must come before the subcommand: `codex exec -C <dir> -s workspace-write -o <file> resume --last -`. The `delegate-to-codex` skill documents the older ordering.
+
+## 2026-08-11 — Rescue plan written (Claude)
+
+- Sohan called out that the bug count was unmanageable and asked for a phase-wise rescue executed via Codex. Root-cause thesis and 7 phases written to `.agents/rescue-plan.md`: the bugs are symptoms of three structural gaps — no access-control layer, errors swallowed everywhere, and tests that never exercised the app.
+
+## 2026-08-11 — Work order 3 (Claude → Codex): RESCUE PHASE 0, make failures visible
+
+- Task: un-swallow the NextAuth backend-exchange failure, surface it on the login page, replace the bare `except ImportError` router mounts in `main.py` with direct imports, and add an admin-gated `/api/v1/admin/diagnostics` returning booleans only (never secret values).
+- Codex (round 1): made all four changes, then **correctly stopped and reported a blocker** rather than patching around it — `admin.py` imports `backend.db.session`, which does not exist. Exemplary adherence to the contract.
+- Architect investigation: that blocker was a live production defect. Probing the deployed service showed `/api/v1/billing/*` and `/api/v1/admin/*` both returning **404 — never mounted**, hidden by the swallowed ImportError. Second root cause found: `stripe` absent from `requirements.txt`. **Nobody could pay.**
+- Codex (round 2): fixed the `admin.py` import and added `stripe>=11.0.0` to requirements. (`codex exec resume` failed on this build with `direct app-server input is not allowed for multi-agent v2 sub-agents`; re-ran as a fresh self-contained exec instead.)
+- Review: **verified pass.** `import backend.main` OK; all five routers reachable via real ASGI probes (billing/admin now 401 instead of 404); suite 39 passed / 4 skipped / 0 failed; `npx tsc --noEmit` clean.
+- Architect self-correction: an initial route audit via `app.routes` reported "6 routes, nothing mounted". That was wrong — this FastAPI version wraps included routers in `_IncludedRouter` objects lacking `.path`. Verified properly with request-based probing.
