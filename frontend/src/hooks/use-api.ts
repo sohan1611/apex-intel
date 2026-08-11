@@ -1,4 +1,5 @@
 import { useQuery, useMutation } from '@tanstack/react-query';
+import { useSession } from 'next-auth/react';
 import { apiClient } from '@/lib/api-client';
 import { AnalyzeRequest } from '@/lib/api-types';
 
@@ -9,6 +10,8 @@ export function useAnalyze() {
 }
 
 export function useAnalysisStatus(id: string) {
+  const { status } = useSession();
+
   return useQuery({
     queryKey: ['analysisStatus', id],
     queryFn: () => apiClient.getAnalysisStatus(id),
@@ -20,22 +23,27 @@ export function useAnalysisStatus(id: string) {
       }
       return 3000;
     },
-    enabled: !!id,
+    enabled: status === 'authenticated' && !!id,
   });
 }
 
 export function useReport(id: string) {
+  const { status } = useSession();
+
   return useQuery({
     queryKey: ['report', id],
     queryFn: () => apiClient.getReport(id),
-    enabled: !!id,
+    enabled: status === 'authenticated' && !!id,
     retry: 2,
   });
 }
 
 export function useReports() {
+  const { status } = useSession();
+
   return useQuery({
     queryKey: ['reports'],
+    enabled: status === 'authenticated',
     queryFn: () => apiClient.getReports(),
   });
 }

@@ -50,3 +50,11 @@ Full transcripts live elsewhere: architect side = Claude Code session history; e
 - Codex (round 2): fixed the `admin.py` import and added `stripe>=11.0.0` to requirements. (`codex exec resume` failed on this build with `direct app-server input is not allowed for multi-agent v2 sub-agents`; re-ran as a fresh self-contained exec instead.)
 - Review: **verified pass.** `import backend.main` OK; all five routers reachable via real ASGI probes (billing/admin now 401 instead of 404); suite 39 passed / 4 skipped / 0 failed; `npx tsc --noEmit` clean.
 - Architect self-correction: an initial route audit via `app.routes` reported "6 routes, nothing mounted". That was wrong — this FastAPI version wraps included routers in `_IncludedRouter` objects lacking `.path`. Verified properly with request-based probing.
+
+## 2026-08-11 — Work order 4 (Claude → Codex): RESCUE PHASE 1, access control
+
+- Task: add `frontend/src/middleware.ts` (NextAuth `withAuth`, six matcher patterns, `/admin` gated on `is_admin`), gate the TanStack Query hooks on `status === 'authenticated'`, and narrow the forced sign-out in `api-client.ts` to 401s where a token was actually sent.
+- Codex (round 1): all three changes, clean scope, correct substance. Failed the gate on `tsc`: `Property 'is_admin' does not exist on type '{}'` — `token.backendUser` was untyped.
+- Codex (round 2): added `frontend/src/types/next-auth.d.ts` augmenting the `JWT` and `Session` interfaces with the fields the callbacks actually assign. `tsc` clean. Claimed to fix the mangled indentation in `api-client.ts` but did not.
+- Architect direct edit: fixed that indentation by hand after two failed Codex attempts, per the escalation rule. Whitespace only — no behaviour change — plus a comment explaining why the token check is there.
+- Review: **verified pass.** `tsc --noEmit` clean; backend suite 39/4/0; `npm run build` succeeds and registers `ƒ Proxy (Middleware)`. Drove the actual production build: `/dashboard`, `/reports`, `/analyze`, `/report/abc`, `/analysis/abc`, `/admin` all return **307 → `/login?callbackUrl=…`** while logged out; `/`, `/login`, `/signup`, `/pricing` all return 200. That closes the reported "browse the site without signing in" hole.
