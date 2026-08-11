@@ -49,10 +49,13 @@ async function fetchApi<T>(endpoint: string, options: RequestInit & { timeout?: 
       });
 
       if (!response.ok) {
-        if (response.status === 401 && typeof window !== 'undefined') {
+        // Only force a sign-out when a token was actually sent and still
+        // rejected. A 401 with no token means the session had not hydrated
+        // yet, which must not masquerade as an expired session.
+        if (response.status === 401 && typeof window !== 'undefined' && token) {
           signOut({ callbackUrl: '/login?session_expired=true' });
         }
-        
+
         let errorMessage = `API Error: ${response.status} ${response.statusText}`;
         try {
           const errorData = await response.json();

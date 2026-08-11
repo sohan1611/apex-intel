@@ -118,8 +118,8 @@ Note for future route audits: this FastAPI version represents included routers a
 
 | Phase | Status | Notes |
 |---|---|---|
-| 0 — visibility | **done, not deployed** | 5/5 routers mount; diagnostics endpoint live; auth errors surface. Suite 39/4/0, tsc clean. |
-| 1 — access control | not started | |
+| 0 — visibility | **done, merged, NOT LIVE** | 5/5 routers mount; diagnostics endpoint; auth errors surface. Merged as `d82b0a3`, but production still 404s on billing/admin — the Render deploy did not pick it up. |
+| 1 — access control | **done, not deployed** | `middleware.ts` added; hooks session-gated; 401 sign-out narrowed. Verified against a real production build: all 6 protected routes 307 → `/login?callbackUrl=…`, all 4 public routes 200. |
 | 2 — auth flows | not started | |
 | 3 — report path | not started | |
 | 4 — config | not started | |
