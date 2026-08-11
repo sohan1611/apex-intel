@@ -68,9 +68,18 @@ export const authOptions: NextAuthOptions = {
       }
 
       // Credentials login
-      if (user && (user as any).access_token) {
-        token.backendAccessToken = (user as any).access_token;
-        token.backendUser = (user as any).user;
+      if (account?.provider === "credentials" && user) {
+        const accessToken = (user as any).access_token;
+        if (typeof accessToken === "string" && accessToken) {
+          token.backendAccessToken = accessToken;
+          token.backendUser = (user as any).user;
+          delete token.backendAuthError;
+        } else {
+          console.error("Credentials auth error: backend response did not include an access token");
+          delete token.backendAccessToken;
+          delete token.backendUser;
+          token.backendAuthError = "Backend login did not return an access token";
+        }
       }
 
       // Initial sign in: Exchange Google id_token for backend JWT
@@ -90,11 +99,19 @@ export const authOptions: NextAuthOptions = {
           }
 
           const data = await response.json();
+          if (typeof data.access_token !== "string" || !data.access_token) {
+            throw new Error("Backend response did not include an access token");
+          }
+
           // Store backend token and user data in NextAuth's encrypted JWT
           token.backendAccessToken = data.access_token;
           token.backendUser = data.user;
+          delete token.backendAuthError;
         } catch (error) {
           console.error("Backend auth error:", error);
+          delete token.backendAccessToken;
+          delete token.backendUser;
+          token.backendAuthError = "Could not complete Google sign-in with the backend";
         }
       }
       return token;
@@ -104,6 +121,9 @@ export const authOptions: NextAuthOptions = {
       if (token.backendAccessToken) {
         (session as any).accessToken = token.backendAccessToken;
         (session as any).user = token.backendUser;
+      }
+      if (token.backendAuthError) {
+        (session as any).error = token.backendAuthError;
       }
       return session;
     },

@@ -9,7 +9,7 @@ import { Footer } from '@/components/layout/Footer';
 import Link from 'next/link';
 
 function LoginForm() {
-  const { status } = useSession();
+  const { data: session, status } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [isLoading, setIsLoading] = useState(false);
@@ -20,12 +20,13 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   
   const callbackUrl = searchParams.get('callbackUrl') || '/dashboard';
+  const backendAuthError = (session as any)?.error;
 
   useEffect(() => {
-    if (status === 'authenticated') {
+    if (status === 'authenticated' && !backendAuthError) {
       router.push(callbackUrl);
     }
-  }, [status, router, callbackUrl]);
+  }, [status, backendAuthError, router, callbackUrl]);
 
   const handleGoogleLogin = async () => {
     setIsGoogleLoading(true);
@@ -83,6 +84,12 @@ function LoginForm() {
       {searchParams.get('session_expired') === 'true' && (
         <div className="mb-4 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-500 text-sm">
           Your session has expired. Please sign in again.
+        </div>
+      )}
+
+      {backendAuthError && (
+        <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-500 text-sm">
+          Could not complete sign-in — the server rejected the login. Please try again.
         </div>
       )}
 

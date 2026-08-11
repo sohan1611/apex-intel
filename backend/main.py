@@ -138,64 +138,43 @@ app.add_middleware(
 # Include API routers
 # ═══════════════════════════════════════════════════════════════════════════
 # Routes are defined in separate modules to keep this file small and focused.
-# We import them lazily inside a try/except so the app can still start even
-# if the route modules haven't been created yet (useful during early dev).
+# These imports intentionally remain below the limiter setup because the
+# analyze router imports ``limiter`` from this module.
+from backend.api.routes.analyze import router as analyze_router  # noqa: E402
+from backend.api.routes.auth import router as auth_router  # noqa: E402
+from backend.api.routes.report import router as report_router  # noqa: E402
+from backend.api.routes.billing import router as billing_router  # noqa: E402
+from backend.api.routes.admin import router as admin_router  # noqa: E402
 
-try:
-    from backend.api.routes.analyze import router as analyze_router  # noqa: E402
+app.include_router(
+    analyze_router,
+    prefix="/api/v1",
+    tags=["Analysis"],
+)
 
-    app.include_router(
-        analyze_router,
-        prefix="/api/v1",
-        tags=["Analysis"],
-    )
-except ImportError:
-    # Route module not yet created — skip silently during early development.
-    pass
+app.include_router(
+    auth_router,
+    prefix="/api/v1/auth",
+    tags=["Authentication"],
+)
 
-try:
-    from backend.api.routes.auth import router as auth_router  # noqa: E402
+app.include_router(
+    report_router,
+    prefix="/api/v1",
+    tags=["Reports"],
+)
 
-    app.include_router(
-        auth_router,
-        prefix="/api/v1/auth",
-        tags=["Authentication"],
-    )
-except ImportError:
-    pass
+app.include_router(
+    billing_router,
+    prefix="/api/v1/billing",
+    tags=["Billing"],
+)
 
-try:
-    from backend.api.routes.report import router as report_router  # noqa: E402
-
-    app.include_router(
-        report_router,
-        prefix="/api/v1",
-        tags=["Reports"],
-    )
-except ImportError:
-    pass
-
-try:
-    from backend.api.routes.billing import router as billing_router  # noqa: E402
-
-    app.include_router(
-        billing_router,
-        prefix="/api/v1/billing",
-        tags=["Billing"],
-    )
-except ImportError:
-    pass
-
-try:
-    from backend.api.routes.admin import router as admin_router  # noqa: E402
-
-    app.include_router(
-        admin_router,
-        prefix="/api/v1/admin",
-        tags=["Admin"],
-    )
-except ImportError:
-    pass
+app.include_router(
+    admin_router,
+    prefix="/api/v1/admin",
+    tags=["Admin"],
+)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
