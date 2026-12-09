@@ -112,10 +112,6 @@ const SEVERITY_COLORS: Record<string, string> = {
   medium: 'bg-accent-primary/10 text-accent-primary border-accent-primary/20',
 };
 
-// -- Trusted-By Names --
-
-const TRUSTED_BY = ['Sequoia', 'a16z', 'Benchmark', 'Lightspeed', 'Accel'];
-
 // -- Landing Page --
 
 export default function HomePage() {
@@ -155,7 +151,7 @@ export default function HomePage() {
                 <span className="text-bg-tertiary">&rarr;</span>
               </Link>
               <Link
-                href="/report/mock-report-id"
+                href="/sample-report"
                 className="inline-flex items-center justify-center gap-2 border border-border-default hover:border-border-hover bg-bg-secondary text-text-primary px-6 py-3 rounded-md font-medium transition-colors w-full sm:w-auto"
               >
                 View Sample Report
@@ -397,7 +393,7 @@ export default function HomePage() {
                   <span className="text-bg-tertiary">&rarr;</span>
                 </Link>
                 <Link
-                  href="/report/mock-report-id"
+                  href="/sample-report"
                   className="inline-flex items-center justify-center gap-2 border border-border-default hover:border-border-hover bg-bg-secondary text-text-primary px-6 py-3 rounded-md font-medium transition-colors w-full sm:w-auto"
                 >
                   View Sample Report

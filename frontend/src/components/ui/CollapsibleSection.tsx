@@ -34,6 +34,8 @@ export function CollapsibleSection({
           {badge && <div>{badge}</div>}
         </div>
         <button 
+          type="button"
+          aria-expanded={isOpen}
           className="p-1 rounded hover:bg-bg-tertiary transition-colors"
           aria-label={isOpen ? "Collapse section" : "Expand section"}
         >
@@ -46,7 +48,7 @@ export function CollapsibleSection({
       </div>
       <div 
         className={cn(
-          "transition-all duration-300 ease-in-out overflow-hidden",
+          "report-section-content transition-all duration-300 ease-in-out overflow-hidden",
           isOpen ? "max-h-[5000px] opacity-100 mt-6" : "max-h-0 opacity-0 mt-0"
         )}
       >

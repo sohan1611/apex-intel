@@ -20,7 +20,7 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   
   const callbackUrl = searchParams.get('callbackUrl') || '/dashboard';
-  const backendAuthError = (session as any)?.error;
+  const backendAuthError = session?.error;
 
   useEffect(() => {
     if (status === 'authenticated' && !backendAuthError) {
@@ -49,8 +49,6 @@ function LoginForm() {
       if (res?.error) {
         setError('Invalid email or password. Please try again.');
         setIsLoading(false);
-      } else if (res?.url) {
-        router.push(res.url);
       }
     } catch (err) {
       setError('An error occurred during sign in.');
@@ -89,7 +87,7 @@ function LoginForm() {
 
       {backendAuthError && (
         <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-500 text-sm">
-          Could not complete sign-in — the server rejected the login. Please try again.
+          We couldn't complete sign-in. Please try again — if it keeps happening, sign in with email instead.
         </div>
       )}
 
@@ -118,7 +116,7 @@ function LoginForm() {
         </div>
         <button
           type="submit"
-          disabled={isLoading || status === 'loading' || status === 'authenticated'}
+          disabled={isLoading || status === 'loading' || (status === 'authenticated' && !backendAuthError)}
           className="w-full bg-accent-primary hover:bg-accent-hover text-white py-2.5 rounded-lg font-medium transition-colors disabled:opacity-70 disabled:cursor-not-allowed flex justify-center items-center gap-2 shadow-sm"
         >
           {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}

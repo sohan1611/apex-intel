@@ -7,9 +7,10 @@ import { BarChart3, Loader2 } from 'lucide-react';
 import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
 import Link from 'next/link';
+import { extractErrorMessage } from '@/lib/errors';
 
 function SignupForm() {
-  const { status } = useSession();
+  const { data: session, status } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [isLoading, setIsLoading] = useState(false);
@@ -21,12 +22,13 @@ function SignupForm() {
   const [password, setPassword] = useState('');
   
   const callbackUrl = searchParams.get('callbackUrl') || '/dashboard';
+  const backendAuthError = session?.error;
 
   useEffect(() => {
-    if (status === 'authenticated') {
+    if (status === 'authenticated' && !backendAuthError) {
       router.push(callbackUrl);
     }
-  }, [status, router, callbackUrl]);
+  }, [status, backendAuthError, router, callbackUrl]);
 
   const handleGoogleLogin = async () => {
     setIsGoogleLoading(true);
@@ -39,16 +41,17 @@ function SignupForm() {
     setError(null);
     
     try {
+      const trimmedEmail = email.trim();
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
       const res = await fetch(`${apiUrl}/api/v1/auth/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password }),
+        body: JSON.stringify({ name: name.trim(), email: trimmedEmail, password }),
       });
 
       if (!res.ok) {
-        const data = await res.json();
-        setError(data.detail || 'Registration failed.');
+        const data: unknown = await res.json().catch(() => null);
+        setError(extractErrorMessage(data, 'Registration failed.'));
         setIsLoading(false);
         return;
       }
@@ -56,7 +59,7 @@ function SignupForm() {
       // Automatically sign in after successful registration
       const signInRes = await signIn('credentials', {
         redirect: false,
-        email,
+        email: trimmedEmail,
         password,
         callbackUrl,
       });
@@ -64,8 +67,12 @@ function SignupForm() {
       if (signInRes?.error) {
         setError('Registered successfully, but failed to sign in automatically.');
         setIsLoading(false);
-      } else if (signInRes?.url) {
-        router.push(signInRes.url);
+        return;
+      }
+
+      if (!signInRes?.url) {
+        setError('Registered successfully, but failed to sign in automatically.');
+        setIsLoading(false);
       }
     } catch (err) {
       setError('An error occurred during registration.');
@@ -93,6 +100,12 @@ function SignupForm() {
       {error && (
         <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-500 text-sm">
           {error}
+        </div>
+      )}
+
+      {backendAuthError && (
+        <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-500 text-sm">
+          We couldn't complete sign-in. Please try again — if it keeps happening, sign in with email instead.
         </div>
       )}
 
@@ -126,14 +139,16 @@ function SignupForm() {
             required 
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            minLength={6}
+            minLength={8}
+            aria-describedby="signup-password-hint"
             className="w-full bg-bg-tertiary border border-border-default rounded-lg px-4 py-2.5 text-text-primary focus:outline-none focus:ring-2 focus:ring-accent-primary"
             placeholder="••••••••"
           />
+          <p id="signup-password-hint" className="mt-1 text-xs text-text-tertiary">At least 8 characters</p>
         </div>
         <button
           type="submit"
-          disabled={isLoading || status === 'loading' || status === 'authenticated'}
+          disabled={isLoading || status === 'loading' || (status === 'authenticated' && !backendAuthError)}
           className="w-full bg-accent-primary hover:bg-accent-hover text-white py-2.5 rounded-lg font-medium transition-colors disabled:opacity-70 disabled:cursor-not-allowed flex justify-center items-center gap-2 shadow-sm"
         >
           {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -153,7 +168,7 @@ function SignupForm() {
       <button
         type="button"
         onClick={handleGoogleLogin}
-        disabled={isGoogleLoading || isLoading || status === 'loading' || status === 'authenticated'}
+        disabled={isGoogleLoading || isLoading || status === 'loading' || (status === 'authenticated' && !backendAuthError)}
         className="w-full relative flex items-center justify-center gap-3 bg-white hover:bg-gray-50 text-gray-900 border border-gray-200 py-3 px-4 rounded-xl font-medium transition-all focus:ring-2 focus:ring-accent-primary focus:ring-offset-2 focus:ring-offset-bg-secondary disabled:opacity-70 disabled:cursor-not-allowed shadow-sm"
       >
         {isGoogleLoading ? (

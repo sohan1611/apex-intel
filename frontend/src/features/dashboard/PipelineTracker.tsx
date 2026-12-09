@@ -6,16 +6,15 @@ import { PhaseCard } from './PhaseCard';
 
 interface PipelineTrackerProps {
   phases: PipelinePhase[];
+  overallProgress?: number;
 }
 
-export function PipelineTracker({ phases }: PipelineTrackerProps) {
-  // Calculate overall progress
-  const overallProgress =
+export function PipelineTracker({ phases, overallProgress }: PipelineTrackerProps) {
+  const progress = overallProgress ?? (
     phases.length > 0
-      ? Math.round(
-          phases.reduce((sum, p) => sum + p.progress, 0) / phases.length
-        )
-      : 0;
+      ? Math.round(phases.reduce((sum, phase) => sum + phase.progress, 0) / phases.length)
+      : 0
+  );
 
   const completedCount = phases.filter((p) => p.status === 'completed').length;
 
@@ -45,10 +44,10 @@ export function PipelineTracker({ phases }: PipelineTrackerProps) {
             Overall Progress
           </span>
           <span className="text-sm font-semibold text-text-primary tabular-nums">
-            {overallProgress}%
+            {progress}%
           </span>
         </div>
-        <ProgressBar value={overallProgress} size="md" />
+        <ProgressBar value={progress} size="md" />
       </div>
     </div>
   );

@@ -15,6 +15,7 @@ import asyncio
 import logging
 
 from backend.config.settings import settings
+from backend.core.errors import user_safe_error_message
 from backend.db.connection import async_session_maker
 from backend.repository.report_repository import ReportRepository
 
@@ -287,13 +288,11 @@ class MainOrchestrator:
                         )
 
                 # ── Cost Telemetry ───────────────────────────────────
-                from backend.db.models import CostTelemetry, Report, User
+                from backend.db.models import CostTelemetry, User
                 from sqlalchemy import select
                 from sqlalchemy.orm import selectinload
                 
-                stmt = select(Report).where(Report.id == analysis_id)
-                result = await session.execute(stmt)
-                report = result.scalar_one_or_none()
+                report = await repo.get_report_by_id(analysis_id)
                 
                 if report and report.user_id:
                     user_stmt = select(User).options(selectinload(User.subscription)).where(User.id == report.user_id)
@@ -324,11 +323,16 @@ class MainOrchestrator:
             except Exception as exc:
                 logger.exception("Orchestrator failed for %s: %s", analysis_id, exc)
                 try:
-                    await repo.update_status(analysis_id, "failed")
-                    await repo.update_report_field(
-                        analysis_id,
-                        "error_log",
-                        {"error": str(exc), "phase": "orchestrator"},
-                    )
+                    await session.rollback()
+                    report = await repo.get_report_by_id(analysis_id, for_update=True)
+                    if report is not None and report.status not in ("completed", "failed"):
+                        report.status = "failed"
+                        report.error_log = {
+                            "error": str(exc),
+                            "phase": "orchestrator",
+                            "message": user_safe_error_message(str(exc), "orchestrator"),
+                        }
+                        await session.commit()
                 except Exception as update_err:
                     logger.exception("Failed to update error status: %s", update_err)
+                raise

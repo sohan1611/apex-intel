@@ -4,6 +4,8 @@ import { useState, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  AlertCircle,
+  Loader2,
   Search,
   ChevronDown,
   ChevronLeft,
@@ -20,7 +22,8 @@ import { KPIBar } from '@/components/ui/KPIBar';
 import { SignalBadge } from '@/components/ui/SignalBadge';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { useReports } from '@/hooks/use-api';
+import { useMe, useReports } from '@/hooks/use-api';
+import type { BackendUser } from '@/lib/api-types';
 import type { ReportListItem } from '@/types/report';
 import ReportSelectionBar from '@/features/reports/ReportSelectionBar';
 import { useSession } from 'next-auth/react';
@@ -31,6 +34,7 @@ import { getPlanRank } from '@/lib/subscription';
 /* ------------------------------------------------------------------ */
 
 const PAGE_SIZE = 5;
+const NO_REPORTS: ReportListItem[] = [];
 
 type SignalFilter = 'ALL' | 'STRONG' | 'MODERATE' | 'WEAK';
 type StatusFilter = 'ALL' | 'Completed' | 'Processing' | 'Failed';
@@ -40,8 +44,6 @@ type SortDir = 'asc' | 'desc';
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
 /* ------------------------------------------------------------------ */
-
-
 
 function truncate(str: string, max: number) {
   return str.length > max ? str.slice(0, max) + '…' : str;
@@ -54,12 +56,10 @@ function truncate(str: string, max: number) {
 export default function ReportsPage() {
   const router = useRouter();
   const { data: session } = useSession();
-  const tier = (session?.user as any)?.tier || 'FREE';
-  const { data } = useReports();
-  const rawReports = data || [];
-
-  // Wrap in useMemo to fix exhaustive-deps warning
-  const reportsData = useMemo(() => rawReports, [rawReports]);
+  const { data: account } = useMe();
+  const user = account ?? (session?.user as Partial<BackendUser> | undefined);
+  const tier = user?.tier ?? 'FREE';
+  const { data: reportsData = NO_REPORTS, isPending, isError, isFetching, refetch } = useReports();
 
   /* -- filters & sort -- */
   const [search, setSearch] = useState('');
@@ -70,6 +70,9 @@ export default function ReportsPage() {
 
   /* -- selection -- */
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const completedSelection = selectedIds.filter((id) =>
+    reportsData.some((report) => report.id === id && report.status?.toLowerCase() === 'completed'),
+  );
 
   /* -- pagination -- */
   const [page, setPage] = useState(1);
@@ -82,7 +85,8 @@ export default function ReportsPage() {
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       list = list.filter((r) =>
-        (r.companyName ?? r.title ?? '').toLowerCase().includes(q),
+        (r.companyName ?? '').toLowerCase().includes(q) ||
+        (r.input_content ?? '').toLowerCase().includes(q),
       );
     }
 
@@ -93,9 +97,11 @@ export default function ReportsPage() {
 
     // status
     if (statusFilter !== 'ALL') {
-      list = list.filter(
-        (r) => (r.status ?? '').toLowerCase() === statusFilter.toLowerCase(),
-      );
+      list = list.filter((report) => {
+        const status = report.status?.toLowerCase();
+        if (statusFilter === 'Processing') return status != null && status !== 'completed' && status !== 'failed';
+        return status === statusFilter.toLowerCase();
+      });
     }
 
     return list;
@@ -174,6 +180,37 @@ export default function ReportsPage() {
   /*  Render                                                           */
   /* ---------------------------------------------------------------- */
 
+  if (isError || isPending) {
+    return (
+      <div className="min-h-screen flex flex-col bg-bg-primary">
+        <Navbar />
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pt-20">
+          <PageHeader title="Reports Library" />
+          {isError ? (
+            <div role="alert" className="mt-6 flex items-center gap-3 rounded-xl border border-border-default bg-bg-secondary p-6">
+              <AlertCircle className="h-5 w-5 shrink-0 text-signal-weak" aria-hidden="true" />
+              <p className="flex-1 text-sm text-text-secondary">We couldn't load your reports.</p>
+              <button
+                type="button"
+                onClick={() => void refetch()}
+                disabled={isFetching}
+                className="rounded-md bg-bg-tertiary px-4 py-2 text-sm font-medium text-text-primary hover:bg-bg-elevated disabled:opacity-50"
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            <div className="mt-6 flex items-center justify-center p-8" role="status">
+              <Loader2 className="h-6 w-6 animate-spin text-accent-primary" aria-hidden="true" />
+              <span className="sr-only">Loading reports</span>
+            </div>
+          )}
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-bg-primary">
       <Navbar />
@@ -248,10 +285,10 @@ export default function ReportsPage() {
         </div>
 
         {/* Selection Bar */}
-        {selectedIds.length > 0 && (
+        {completedSelection.length > 0 && (
           <div className="mt-4">
             <ReportSelectionBar
-              selectedIds={selectedIds}
+              selectedIds={completedSelection}
               onClear={clearSelection}
             />
           </div>
@@ -301,7 +338,7 @@ export default function ReportsPage() {
                     <EmptyState
                       icon={FileText}
                       title="No reports found"
-                      description="You haven't generated any reports matching these filters yet."
+                      description={reportsData.length === 0 ? 'Run an analysis to generate your first report.' : 'No reports match your filters.'}
                       action={
                         <div className="flex items-center gap-3 mt-4">
                           <Link href="/analyze" className="inline-flex items-center justify-center gap-2 bg-text-primary text-bg-primary px-4 py-2 rounded-md text-sm font-medium hover:bg-text-secondary transition-colors">
@@ -320,14 +357,16 @@ export default function ReportsPage() {
                 </tr>
               ) : (
                 paginated.map((report) => {
-                  const isCompleted =
-                    (report.status ?? '').toLowerCase() === 'completed';
-                  const isSelected = selectedIds.includes(report.id);
+                  const status = report.status?.toLowerCase();
+                  const isCompleted = status === 'completed';
+                  const isSelected = completedSelection.includes(report.id);
+                  const href = isCompleted ? `/report/${report.id}` : `/analysis/${report.id}`;
+                  const companyName = report.companyName ?? 'Untitled analysis';
 
                   return (
                     <tr
                       key={report.id}
-                      onClick={() => router.push(`/report/${report.id}`)}
+                      onClick={() => router.push(href)}
                       className={cn(
                         'border-b border-border-subtle last:border-0 transition-colors cursor-pointer',
                         'hover:bg-bg-tertiary/50',
@@ -341,6 +380,7 @@ export default function ReportsPage() {
                       >
                         <input
                           type="checkbox"
+                          aria-label={`Select ${companyName} for comparison`}
                           disabled={!isCompleted}
                           checked={isSelected}
                           onChange={() => toggleSelect(report.id)}
@@ -353,12 +393,14 @@ export default function ReportsPage() {
 
                       {/* Company / Idea */}
                       <td className="px-4 py-3">
-                        <span className="text-sm font-medium text-text-primary">
-                          {truncate(
-                            report.companyName ?? report.title ?? '',
-                            40,
-                          )}
-                        </span>
+                        <Link
+                          href={href}
+                          title={companyName}
+                          onClick={(event) => event.stopPropagation()}
+                          className="text-sm font-medium text-text-primary hover:underline"
+                        >
+                          {truncate(companyName, 40)}
+                        </Link>
                       </td>
 
                       {/* Signal */}
@@ -377,8 +419,8 @@ export default function ReportsPage() {
 
                       {/* Status */}
                       <td className="px-4 py-3">
-                        {report.status ? (
-                          <StatusBadge status={report.status} />
+                        {status ? (
+                          <StatusBadge status={isCompleted || status === 'failed' || status === 'queued' ? status : 'processing'} />
                         ) : (
                           <span className="text-text-muted text-sm">—</span>
                         )}

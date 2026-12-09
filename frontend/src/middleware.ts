@@ -7,7 +7,9 @@ export default withAuth({
         return Boolean(token?.backendUser?.is_admin);
       }
 
-      return Boolean(token);
+      // A token whose Google-to-backend exchange failed carries no backend
+      // access token; treat it as signed out so the user is sent to /login.
+      return Boolean(token?.backendAccessToken);
     },
   },
   pages: {
@@ -19,7 +21,7 @@ export const config = {
   matcher: [
     "/dashboard",
     "/analyze",
-    "/reports",
+    "/reports/:path*",
     "/report/:path*",
     "/analysis/:path*",
     "/admin/:path*",

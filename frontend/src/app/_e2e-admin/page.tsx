@@ -3,6 +3,12 @@
     import { PageHeader } from '@/components/layout/PageHeader';
     import { MetricCard } from '@/components/ui/MetricCard';
     import { Users, FileText, Zap, ShieldAlert } from 'lucide-react';
+    const DAILY_ANALYSIS_HEIGHTS = [
+      20, 24, 17, 29, 23, 35, 31, 27, 39, 42,
+      33, 36, 48, 44, 30, 53, 42, 58, 49, 61,
+      55, 46, 65, 60, 73, 57, 69, 81, 75, 86,
+    ];
+
     export default function MockAdmin() {
       return (
         <div className="min-h-screen flex flex-col bg-bg-primary">
@@ -19,7 +25,9 @@
               <div className="rounded-lg border border-border-default bg-bg-secondary p-5">
                 <h2 className="text-sm font-semibold text-text-primary mb-4">Daily Analyses (30 Days)</h2>
                 <div className="h-48 w-full flex items-end justify-between gap-1">
-                  {Array.from({ length: 30 }).map((_, i) => (<div key={i} className="bg-accent-primary/50 rounded-t-sm w-full" style={{ height: `${Math.max(10, Math.random() * 100)}%` }} />))}
+                  {DAILY_ANALYSIS_HEIGHTS.map((height, day) => (
+                    <div key={day} className="bg-accent-primary/50 rounded-t-sm w-full" style={{ height: `${height}%` }} />
+                  ))}
                 </div>
               </div>
             </div>

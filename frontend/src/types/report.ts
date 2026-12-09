@@ -74,19 +74,19 @@ export interface SourceTag {
 
 /** Score breakdown from scoring engine */
 export interface ScoreBreakdown {
-  market_opportunity: number;
-  competition_intensity: number;
-  execution_feasibility: number;
-  risk_exposure: number;
+  market_opportunity: number | null;
+  competition_intensity: number | null;
+  execution_feasibility: number | null;
+  risk_exposure: number | null;
   total?: number;
   total_score?: number;
   investment_signal: SignalStrength;
   justification: string;
   // Convenience aliases for UI
-  marketOpportunity?: number;
-  competitionIntensity?: number;
-  executionFeasibility?: number;
-  riskExposure?: number;
+  marketOpportunity?: number | null;
+  competitionIntensity?: number | null;
+  executionFeasibility?: number | null;
+  riskExposure?: number | null;
 }
 
 /** Assumption entry */
@@ -168,6 +168,9 @@ export interface CompetitorEntry {
 export interface FullReport {
   id: string;
   status?: string;
+  progress?: number;
+  current_phase?: string;
+  error_log?: AnalysisStatus['error_log'];
   input_type?: string;
   input_content?: string;
   company_brief?: {
@@ -201,25 +204,22 @@ export interface FullReport {
   execution_feasibility?: ExecutionFeasibility;
   contradictions?: Contradiction[];
   red_flags?: RedFlag[];
-  score?: ScoreBreakdown;
-  overall_confidence_score?: number;
-  investment_signal?: SignalStrength;
+  score?: ScoreBreakdown | null;
+  synthesized_memo?: { executive_summary?: string | null } | null;
+  overall_confidence_score?: number | null;
+  investment_signal?: SignalStrength | null;
+  locked_sections?: string[];
   created_at?: string;
   updated_at?: string;
 
   // ── Convenience aliases used by UI components ──
   companyName?: string;
-  investmentSignal?: SignalStrength;
-  investmentScore?: number;
-  confidenceScore?: number;
+  investmentSignal?: SignalStrength | null;
+  investmentScore?: number | null;
+  confidenceScore?: number | null;
   redFlagCount?: number;
   contradictionCount?: number;
-  scoreBreakdown?: {
-    marketOpportunity?: number;
-    competitionIntensity?: number;
-    executionFeasibility?: number;
-    riskExposure?: number;
-  };
+  scoreBreakdown?: Pick<ScoreBreakdown, 'marketOpportunity' | 'competitionIntensity' | 'executionFeasibility' | 'riskExposure'>;
 }
 
 // ──────────────────────────────────────────────
@@ -254,7 +254,7 @@ export interface AnalysisStatus {
   status: string;
   progress: number;
   current_phase: string;
-  error_log?: { error: string; phase?: string } | null;
+  error_log: { message: string; phase?: string | null } | null;
 }
 
 // ──────────────────────────────────────────────

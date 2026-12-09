@@ -64,7 +64,7 @@ export default function ReportSidebar() {
   }, []);
 
   return (
-    <aside className="hidden lg:block fixed top-14 left-0 w-56 h-[calc(100vh-3.5rem)] overflow-y-auto pt-6 bg-bg-secondary border-r border-border-default z-40">
+    <aside className="report-navigation hidden lg:block fixed top-[var(--report-navbar-height,3.5rem)] left-0 w-56 h-[calc(100vh-var(--report-navbar-height,3.5rem))] overflow-y-auto pt-6 bg-bg-secondary border-r border-border-default z-40">
       <p className="text-[10px] uppercase tracking-widest text-text-tertiary px-4 mb-3">
         Contents
       </p>

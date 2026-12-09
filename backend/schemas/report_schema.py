@@ -187,20 +187,20 @@ class ScoreBreakdownSchema(BaseModel):
         ..., ge=0, le=100,
         description="Weighted total score (0–100).",
     )
-    market_opportunity: float = Field(
-        ..., ge=0, le=100,
+    market_opportunity: float | None = Field(
+        default=None, ge=0, le=100,
         description="Market opportunity sub-score.",
     )
-    competition_intensity: float = Field(
-        ..., ge=0, le=100,
+    competition_intensity: float | None = Field(
+        default=None, ge=0, le=100,
         description="Competition intensity sub-score.",
     )
-    execution_feasibility: float = Field(
-        ..., ge=0, le=100,
+    execution_feasibility: float | None = Field(
+        default=None, ge=0, le=100,
         description="Execution feasibility sub-score.",
     )
-    risk_exposure: float = Field(
-        ..., ge=0, le=100,
+    risk_exposure: float | None = Field(
+        default=None, ge=0, le=100,
         description="Risk exposure sub-score.",
     )
     investment_signal: str = Field(
@@ -273,6 +273,8 @@ class FullReportSchema(BaseModel):
         default=None,
         description="STRONG / MODERATE / WEAK.",
     )
+
+    locked_sections: list[str] = Field(default_factory=list)
 
     # ── Timestamps ───────────────────────────────────────────────────────
     created_at: datetime

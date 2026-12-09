@@ -1,4 +1,14 @@
-// Imports removed as they were unused here.
+export interface BackendUser {
+  id: string;
+  email: string;
+  name: string | null;
+  avatar: string | null;
+  tier: string;
+  analyses_used: number;
+  monthly_reset_date: string | null;
+  purchased_credits: number;
+  is_admin: boolean;
+}
 
 export interface AnalyzeRequest {
   input_type: 'url' | 'text';
@@ -16,8 +26,5 @@ export interface AnalysisStatus {
   status: 'queued' | 'structuring' | 'analysis' | 'contradictions' | 'synthesis' | 'scoring' | 'completed' | 'failed';
   progress: number;
   current_phase: string;
-  error_log?: { error: string; phase?: string } | null;
+  error_log: { message: string; phase?: string | null } | null;
 }
-
-// We re-use FullReport and ReportListItem from @/types/report
-// because the backend was explicitly synchronized to match them.

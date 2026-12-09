@@ -24,6 +24,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
+from sqlalchemy import inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # ── Internal imports ─────────────────────────────────────────────────
@@ -43,8 +44,10 @@ from backend.schemas.report_schema import (
 )
 from backend.repository.report_repository import ReportRepository
 from backend.core.security import get_current_user
-from backend.core.feature_gates import can_view_score_breakdown, can_view_assumptions
-from backend.db.models import User
+from backend.core.errors import public_error_log
+from backend.core.feature_gates import get_locked_report_sections
+from backend.core.usage import TERMINAL_REPORT_STATUSES, reconcile_stale_analyses
+from backend.db.models import CostTelemetry, User
 
 # ── Logger setup ─────────────────────────────────────────────────────
 logger = logging.getLogger(__name__)
@@ -94,11 +97,20 @@ async def get_report(
         Either the full report or a processing-status object.
     """
     try:
+        owner_id = str(current_user.id)
         report_repo = ReportRepository(db)
         report = await report_repo.get_report_by_id(str(report_id))
 
-        # ── 404 if the report doesn't exist or isn't owned by user ───
-        if report is None or str(report.user_id) != str(current_user.id):
+        if (
+            report is not None
+            and str(report.user_id) == owner_id
+            and report.status not in TERMINAL_REPORT_STATUSES
+        ):
+            reconciled = await reconcile_stale_analyses(db, report_id=str(report.id))
+            if reconciled == 1 or getattr(inspect(report, raiseerr=False), "expired", False):
+                report = await report_repo.get_report_by_id(str(report_id))
+
+        if report is None or str(report.user_id) != owner_id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Report with id '{report_id}' not found.",
@@ -110,7 +122,7 @@ async def get_report(
                 "status": report.status,
                 "progress": _estimate_progress(report.status),
                 "current_phase": _get_current_phase(report),
-                "error_log": report.error_log,
+                "error_log": public_error_log(report.error_log),
             }
 
         # ── Build the full report response ───────────────────────────
@@ -118,16 +130,15 @@ async def get_report(
         # sub-schemas. Each field is nullable because a phase could
         # have failed / returned no data.
         full_report = _build_full_report(report)
-        
-        # ── Feature Gating (Strip premium data based on tier) ────────
-        tier = current_user.subscription.tier if current_user.subscription else "FREE"
-        if not can_view_score_breakdown(tier):
-            full_report.score = None
-        if not can_view_assumptions(tier):
-            full_report.assumptions = []
-            full_report.contradictions = []
-
-        return full_report.model_dump(mode="json")
+        mode_stmt = (
+            select(CostTelemetry.pipeline_mode)
+            .where(CostTelemetry.analysis_id == str(report.id))
+            .order_by(CostTelemetry.created_at.desc(), CostTelemetry.id.desc())
+            .limit(1)
+        )
+        pipeline_mode = (await db.execute(mode_stmt)).scalar_one_or_none()
+        locked_sections = get_locked_report_sections(current_user, pipeline_mode)
+        return apply_report_gating(full_report, locked_sections).model_dump(mode="json")
 
     except HTTPException:
         raise
@@ -303,6 +314,22 @@ def _get_current_phase(report: Any) -> str:
     return "data_ingestion"
 
 
+def apply_report_gating(full_report: FullReportSchema, locked_sections: list[str]) -> FullReportSchema:
+    updates: dict[str, Any] = {"locked_sections": list(locked_sections)}
+    if "score_breakdown" in locked_sections and full_report.score is not None:
+        updates["score"] = full_report.score.model_copy(update={
+            "market_opportunity": None,
+            "competition_intensity": None,
+            "execution_feasibility": None,
+            "risk_exposure": None,
+        })
+    if "assumptions" in locked_sections:
+        updates["assumptions"] = []
+    if "contradictions" in locked_sections:
+        updates["contradictions"] = []
+    return full_report.model_copy(update=updates)
+
+
 def _build_full_report(report: Any) -> FullReportSchema:
     """
     Construct a `FullReportSchema` Pydantic model from an ORM Report row.
@@ -357,13 +384,13 @@ def _build_full_report(report: Any) -> FullReportSchema:
                     )
                 )
             except ValidationError:
-                pass
+                logger.warning("Skipping invalid competitor entry for report %s", report.id)
     elif report.competitor_analysis and isinstance(report.competitor_analysis, list):
         for c in report.competitor_analysis:
             try:
                 competitors.append(CompetitorEntry(**c))
             except ValidationError:
-                pass
+                logger.warning("Skipping invalid competitor entry for report %s", report.id)
 
     # ── Build risk entries from the ORM relationship ─────────────────
     skeptic_analysis: list[RiskEntry] = []
@@ -379,7 +406,7 @@ def _build_full_report(report: Any) -> FullReportSchema:
                     )
                 )
             except ValidationError:
-                pass
+                logger.warning("Skipping invalid risk entry for report %s", report.id)
     elif report.skeptic_analysis:
         # Handle both dict format {"top_risks": [...]} and raw list [...]
         if isinstance(report.skeptic_analysis, dict):
@@ -392,7 +419,7 @@ def _build_full_report(report: Any) -> FullReportSchema:
             try:
                 skeptic_analysis.append(RiskEntry(**r))
             except ValidationError:
-                pass
+                logger.warning("Skipping invalid risk entry for report %s", report.id)
 
     # ── Build assumptions from the ORM relationship ──────────────────
     assumptions: list[AssumptionEntry] = []
@@ -408,7 +435,7 @@ def _build_full_report(report: Any) -> FullReportSchema:
                     )
                 )
             except ValidationError:
-                pass
+                logger.warning("Skipping invalid assumption entry for report %s", report.id)
     elif report.assumptions:
         # Handle both dict format {"core_assumptions": [...]} and raw list [...]
         if isinstance(report.assumptions, dict):
@@ -421,7 +448,7 @@ def _build_full_report(report: Any) -> FullReportSchema:
             try:
                 assumptions.append(AssumptionEntry(**a))
             except ValidationError:
-                pass
+                logger.warning("Skipping invalid assumption entry for report %s", report.id)
 
     # ── Parse execution feasibility ──────────────────────────────────
     exec_feasibility: ExecutionFeasibility | None = None
@@ -445,7 +472,7 @@ def _build_full_report(report: Any) -> FullReportSchema:
             try:
                 contradictions.append(Contradiction(**c))
             except ValidationError:
-                pass
+                logger.warning("Skipping invalid contradiction entry for report %s", report.id)
 
     # ── Parse red flags ──────────────────────────────────────────────
     red_flags: list[RedFlag] = []
@@ -461,7 +488,7 @@ def _build_full_report(report: Any) -> FullReportSchema:
             try:
                 red_flags.append(RedFlag(**rf))
             except ValidationError:
-                pass
+                logger.warning("Skipping invalid red flag entry for report %s", report.id)
 
     # ── Build score breakdown from the ORM relationship ──────────────
     score: ScoreBreakdownSchema | None = None

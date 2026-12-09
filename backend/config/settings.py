@@ -36,12 +36,13 @@ class Settings(BaseSettings):
     # ── Application Metadata ─────────────────────────────────────────────
     APP_NAME: str = "Apex Intel"
     DEBUG: bool = False  # Flip to True locally for verbose logs
+    FRONTEND_URL: str = "http://localhost:3000"
 
     # ── Authentication ─────────────────────────────────────────────────────
     JWT_SECRET_KEY: str = "your-super-secret-jwt-key-for-development-only"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
-    GOOGLE_CLIENT_ID: str = "placeholder-client-id.apps.googleusercontent.com"
+    GOOGLE_CLIENT_ID: str = ""
 
     # ── Monetization & Pricing Configuration ──────────────────────────────
     # Limits and base prices are now centralized in backend.core.subscription
@@ -97,10 +98,6 @@ class Settings(BaseSettings):
     # ── Agent Behaviour ──────────────────────────────────────────────────
     AGENT_TIMEOUT_SECONDS: int = 60
     AGENT_MAX_RETRIES: int = 2
-
-    # ── Auth Configuration ──────────────────────────────────────────────────
-    JWT_SECRET: str = ""
-    GOOGLE_CLIENT_ID: str = ""
 
     # ── Rate Limiting ────────────────────────────────────────────────────────
     RATE_LIMIT_FREE: str = "5/minute"

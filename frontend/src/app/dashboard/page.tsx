@@ -1,6 +1,8 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import {
   Plus,
@@ -17,17 +19,19 @@ import {
   Zap,
   Lock,
   Globe,
-  Star
+  Star,
+  X,
 } from 'lucide-react';
 import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
 import { SignalBadge } from '@/components/ui/SignalBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ProgressBar } from '@/components/ui/ProgressBar';
-import { useReports } from '@/hooks/use-api';
+import { useMe, useReports } from '@/hooks/use-api';
+import type { BackendUser } from '@/lib/api-types';
 import { formatDate } from '@/lib/utils';
 import { getPlanConfig } from '@/lib/subscription';
-import { useState, useEffect } from 'react';
+import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 // -- Quick action items -------------------------------------------------------
 
@@ -54,79 +58,120 @@ const QUICK_ACTIONS = [
 
 // -- Page component -----------------------------------------------------------
 
-export default function DashboardPage() {
-  const { data: session, status: sessionStatus } = useSession();
-  const { data, isLoading: reportsLoading } = useReports();
-  const [showUpgradeBanner, setShowUpgradeBanner] = useState(false);
-  
-  // Loading State (Skeleton)
-  if (sessionStatus === 'loading' || reportsLoading) {
-    return (
-      <div className="min-h-screen flex flex-col bg-bg-primary">
-        <Navbar />
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pt-20">
-          <div className="animate-pulse space-y-8">
-            <div className="h-24 bg-bg-secondary rounded-lg w-full max-w-md"></div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="h-48 bg-bg-secondary rounded-lg"></div>
-              <div className="h-48 bg-bg-secondary rounded-lg"></div>
-              <div className="h-48 bg-bg-secondary rounded-lg"></div>
-            </div>
-            <div className="h-64 bg-bg-secondary rounded-lg w-full"></div>
+const UPGRADE_BANNER_KEY = 'upgrade_banner_dismissed';
+
+function subscribeToBannerDismissal(onChange: () => void) {
+  window.addEventListener(UPGRADE_BANNER_KEY, onChange);
+  return () => window.removeEventListener(UPGRADE_BANNER_KEY, onChange);
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="min-h-screen flex flex-col bg-bg-primary">
+      <Navbar />
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pt-20">
+        <div className="animate-pulse space-y-8">
+          <div className="h-24 bg-bg-secondary rounded-lg w-full max-w-md" />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="h-48 bg-bg-secondary rounded-lg" />
+            <div className="h-48 bg-bg-secondary rounded-lg" />
+            <div className="h-48 bg-bg-secondary rounded-lg" />
           </div>
-        </main>
-      </div>
-    );
+          <div className="h-64 bg-bg-secondary rounded-lg w-full" />
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={<DashboardSkeleton />}>
+      <DashboardContent />
+    </Suspense>
+  );
+}
+
+function DashboardContent() {
+  const { data: session, status: sessionStatus, update } = useSession();
+  const { data: account } = useMe();
+  const { data, isLoading: reportsLoading, isError: reportsError, isFetching, refetch } = useReports();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const queryClient = useQueryClient();
+  const paymentHandled = useRef(false);
+  const [showPaymentBanner, setShowPaymentBanner] = useState(false);
+  const upgradeBannerDismissed = useSyncExternalStore(
+    subscribeToBannerDismissal,
+    () => sessionStorage.getItem(UPGRADE_BANNER_KEY) === 'true',
+    () => true,
+  );
+
+  const paymentSucceeded = searchParams.get('upgrade') === 'success' || searchParams.get('purchase') === 'success';
+  useEffect(() => {
+    if (!paymentSucceeded) {
+      paymentHandled.current = false;
+      return;
+    }
+    if (sessionStatus !== 'authenticated' || paymentHandled.current) return;
+    paymentHandled.current = true;
+
+    function finishPaymentReturn() {
+      void queryClient.invalidateQueries({ queryKey: ['me'] });
+      setShowPaymentBanner(true);
+      router.replace('/dashboard');
+    }
+
+    void update().then(finishPaymentReturn, finishPaymentReturn);
+  }, [paymentSucceeded, queryClient, router, sessionStatus, update]);
+
+  if (sessionStatus === 'loading' || reportsLoading) {
+    return <DashboardSkeleton />;
   }
 
-  const reportsData = data || [];
+  const backendUser = account ?? (session?.user as Partial<BackendUser> | undefined);
+  const userConfig = getPlanConfig(backendUser?.tier);
+  const showUpgradeBanner = userConfig.rank === 0 && !upgradeBannerDismissed;
+
+  const reportsData = reportsError ? [] : data ?? [];
   const completedReports = reportsData.filter((r) => r.status === 'completed');
 
-  const avgScore = completedReports.length > 0 
-    ? Math.round(completedReports.reduce((sum, r) => sum + (r.investmentScore ?? 0), 0) / completedReports.length)
-    : 0;
+  const scoredReports = completedReports.filter(
+    (report): report is typeof report & { investmentScore: number } => report.investmentScore != null,
+  );
 
-  const highestScore = completedReports.length > 0
-    ? Math.max(...completedReports.map(r => r.investmentScore ?? 0))
-    : 0;
+  const avgScore = scoredReports.length > 0
+    ? Math.round(scoredReports.reduce((sum, report) => sum + report.investmentScore, 0) / scoredReports.length)
+    : '—';
+
+  const highestScore = scoredReports.length > 0
+    ? Math.max(...scoredReports.map((report) => report.investmentScore))
+    : '—';
 
   const recentReports = [...reportsData]
     .sort((a, b) => new Date(b.createdAt ?? '').getTime() - new Date(a.createdAt ?? '').getTime())
     .slice(0, 5);
 
-  const topOpportunities = [...completedReports]
-    .sort((a, b) => (b.investmentScore ?? 0) - (a.investmentScore ?? 0))
+  const topOpportunities = [...scoredReports]
+    .sort((a, b) => b.investmentScore - a.investmentScore)
     .slice(0, 3);
 
   // User limits logic
-  const backendUser = (session?.user as any) || {};
-  const firstName = backendUser.name?.split(' ')[0] || 'Investor';
-  const tier = backendUser.tier || 'FREE';
-  const userConfig = getPlanConfig(tier);
+  const firstName = backendUser?.name?.split(' ')[0] || 'Investor';
   const limit = userConfig.monthlyLimit;
-  const used = backendUser.analyses_used || 0;
-  const credits = backendUser.purchased_credits || 0;
+  const used = backendUser?.analyses_used || 0;
+  const credits = backendUser?.purchased_credits || 0;
   const remaining = Math.max(0, limit - used) + credits;
-  const resetDateString = backendUser.monthly_reset_date ? formatDate(backendUser.monthly_reset_date).split(',')[0] : 'Never';
+  const resetDateString = backendUser?.monthly_reset_date ? formatDate(backendUser.monthly_reset_date).split(',')[0] : 'Never';
   const progressValue = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
 
   const modelName = userConfig.aiModel;
   const pipelineType = userConfig.pipelineType;
   const isPro = userConfig.rank >= 2;
 
-  // Banner logic
-  useEffect(() => {
-    if (userConfig.rank === 0) {
-      const dismissed = sessionStorage.getItem('upgrade_banner_dismissed');
-      if (!dismissed) {
-        setShowUpgradeBanner(true);
-      }
-    }
-  }, [tier]);
-
   const dismissBanner = () => {
-    sessionStorage.setItem('upgrade_banner_dismissed', 'true');
-    setShowUpgradeBanner(false);
+    sessionStorage.setItem(UPGRADE_BANNER_KEY, 'true');
+    window.dispatchEvent(new Event(UPGRADE_BANNER_KEY));
   };
 
   return (
@@ -135,6 +180,20 @@ export default function DashboardPage() {
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pt-20">
         
+        {showPaymentBanner && (
+          <div role="status" className="mb-6 flex items-center justify-between gap-4 rounded-lg border border-status-completed/30 bg-status-completed/5 p-4 text-sm text-text-primary">
+            <p>Payment received — your plan is being updated. It can take up to a minute to reflect.</p>
+            <button
+              type="button"
+              aria-label="Dismiss payment notice"
+              onClick={() => setShowPaymentBanner(false)}
+              className="shrink-0 text-text-tertiary hover:text-text-primary"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
         {/* Sticky Upgrade Banner for FREE */}
         {showUpgradeBanner && (
           <div className="mb-6 rounded-lg bg-accent-primary/10 border border-accent-primary/20 p-4 flex flex-col sm:flex-row items-center justify-between gap-4 animate-fade-in shadow-sm relative">
@@ -396,7 +455,19 @@ export default function DashboardPage() {
             </div>
 
             <div className="flex-1 overflow-hidden">
-              {recentReports.length === 0 ? (
+              {reportsError ? (
+                <div className="p-6 flex items-center justify-between gap-4" role="alert">
+                  <p className="text-sm text-text-secondary">We couldn't load your reports.</p>
+                  <button
+                    type="button"
+                    disabled={isFetching}
+                    onClick={() => void refetch()}
+                    className="rounded-md bg-bg-tertiary px-4 py-2 text-sm font-medium text-text-primary hover:bg-bg-elevated disabled:opacity-50"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : recentReports.length === 0 ? (
                 <div className="p-12">
                   <EmptyState 
                     icon={Activity}
@@ -425,7 +496,7 @@ export default function DashboardPage() {
                   {recentReports.map((report) => (
                     <Link
                       key={report.id}
-                      href={`/report/${report.id}`}
+                      href={report.status === 'completed' ? `/report/${report.id}` : `/analysis/${report.id}`}
                       className="flex items-center justify-between px-6 py-4 hover:bg-bg-tertiary/40 transition-colors group"
                     >
                       <div className="flex items-center gap-4 min-w-0">
@@ -471,7 +542,7 @@ export default function DashboardPage() {
               <div className="divide-y divide-border-default flex-1">
                 {QUICK_ACTIONS.map((action, idx) => {
                   const Icon = action.icon;
-                  const isFirstAndEmpty = idx === 0 && recentReports.length === 0;
+                  const isFirstAndEmpty = idx === 0 && !reportsError && recentReports.length === 0;
                   return (
                     <Link
                       key={action.href}
@@ -501,7 +572,7 @@ export default function DashboardPage() {
             </div>
 
             {/* Top Opportunities */}
-            <div className="rounded-xl border border-border-default bg-bg-secondary flex flex-col shadow-sm">
+            {!reportsError && <div className="rounded-xl border border-border-default bg-bg-secondary flex flex-col shadow-sm">
               <div className="px-6 py-5 border-b border-border-default">
                 <h2 className="text-base font-semibold text-text-primary">
                   Top Opportunities
@@ -544,7 +615,7 @@ export default function DashboardPage() {
                   ))
                 )}
               </div>
-            </div>
+            </div>}
           </div>
         </div>
 

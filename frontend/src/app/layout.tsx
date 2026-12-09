@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/app/providers";
+import { SITE_URL } from "@/lib/site";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -14,6 +15,7 @@ const jetBrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: {
     template: '%s | Apex Intel',
     default: 'Apex Intel — Investment Intelligence Platform',
@@ -23,7 +25,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'Apex Intel — Investment Intelligence Platform',
     description: 'AI-powered investment intelligence and due diligence reports for venture capital and private equity professionals.',
-    url: 'https://apexintel.app',
+    url: SITE_URL,
     siteName: 'Apex Intel',
     locale: 'en_US',
     type: 'website',

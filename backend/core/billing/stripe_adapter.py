@@ -1,5 +1,4 @@
 import stripe
-from typing import Optional
 from fastapi import HTTPException
 import logging
 from backend.core.billing.provider import BillingProvider, NormalizedBillingEvent
@@ -20,11 +19,11 @@ class StripeAdapter(BillingProvider):
         
     def _get_stripe_price_id(self, tier: SubscriptionTier) -> str:
         config = get_plan_config(tier)
-        if not config.stripe_price_env:
+        if not config.provider_price_env:
             raise ValueError(f"Price ID not configured for tier {tier}")
-        price_id = getattr(settings, config.stripe_price_env, None)
+        price_id = getattr(settings, config.provider_price_env, None)
         if not price_id:
-            raise ValueError(f"Price ID env var {config.stripe_price_env} is empty")
+            raise ValueError(f"Price ID env var {config.provider_price_env} is empty")
         return price_id
 
     def create_subscription_checkout(
@@ -35,7 +34,7 @@ class StripeAdapter(BillingProvider):
         cancel_url: str
     ) -> str:
         if not self.is_enabled():
-            raise HTTPException(status_code=501, detail="Stripe payments are not enabled.")
+            raise HTTPException(status_code=501, detail="Payments are not enabled yet.")
             
         try:
             price_id = self._get_stripe_price_id(tier)
@@ -63,7 +62,7 @@ class StripeAdapter(BillingProvider):
         cancel_url: str
     ) -> str:
         if not self.is_enabled():
-            raise HTTPException(status_code=501, detail="Stripe payments are not enabled.")
+            raise HTTPException(status_code=501, detail="Payments are not enabled yet.")
             
         try:
             price_id = getattr(settings, "STRIPE_PRICE_CREDIT", None)

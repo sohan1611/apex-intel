@@ -1,27 +1,51 @@
 'use client';
 
-import { useSession, signIn } from 'next-auth/react';
-import { useState } from 'react';
+import { useSession } from 'next-auth/react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 import { Check, X, Zap, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
-import { apiClient } from '@/lib/api-client';
+import { apiClient, ApiError } from '@/lib/api-client';
+import { useMe } from '@/hooks/use-api';
+import type { BackendUser } from '@/lib/api-types';
 
-import { SUBSCRIPTION_PLANS, getPlanConfig, getPlanRank } from '@/lib/subscription';
+import { SUBSCRIPTION_PLANS, getPlanConfig, getPlanRank, type SubscriptionTier } from '@/lib/subscription';
 
 const PLANS = Object.values(SUBSCRIPTION_PLANS);
 
-export default function PricingPage() {
-  const { data: session, status, update } = useSession();
-  const [upgradingTo, setUpgradingTo] = useState<string | null>(null);
-  const [notification, setNotification] = useState<{ type: 'success' | 'error', text: string } | null>(null);
+function CheckoutCancelledNotice() {
+  const searchParams = useSearchParams();
+  const cancelled = searchParams.get('upgrade') === 'cancelled' || searchParams.get('purchase') === 'cancelled';
 
-  const userTier = (session as any)?.user?.tier || 'FREE';
-  const analysesUsed = (session as any)?.user?.analyses_used || 0;
-  const purchasedCredits = (session as any)?.user?.purchased_credits || 0;
-  const resetDateString = (session as any)?.user?.monthly_reset_date;
-  
+  return cancelled ? (
+    <p role="status" className="mb-6 rounded-lg border border-border-default bg-bg-secondary px-4 py-3 text-sm text-text-secondary">
+      Checkout cancelled — you have not been charged.
+    </p>
+  ) : null;
+}
+
+export default function PricingPage() {
+  const { data: session, status } = useSession();
+  const { data: account } = useMe();
+  const router = useRouter();
+  const [upgradingTo, setUpgradingTo] = useState<SubscriptionTier | null>(null);
+  const [notification, setNotification] = useState<{ message: string } | null>(null);
+
+  useEffect(() => {
+    if (!notification) return;
+    const timer = window.setTimeout(() => setNotification(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [notification]);
+
+  const user = account ?? (session?.user as Partial<BackendUser> | undefined);
+  const isAuthenticated = status === 'authenticated' && !session?.error;
+  const userTier = user?.tier ?? 'FREE';
+  const analysesUsed = user?.analyses_used ?? 0;
+  const purchasedCredits = user?.purchased_credits ?? 0;
+  const resetDateString = user?.monthly_reset_date;
+
   const formattedResetDate = resetDateString 
     ? new Date(resetDateString).toLocaleDateString('en-US', { 
         year: 'numeric', 
@@ -32,41 +56,29 @@ export default function PricingPage() {
   
   const userConfig = getPlanConfig(userTier);
   const currentLimit = userConfig.monthlyLimit;
+  const usageRatio = currentLimit > 0 ? analysesUsed / currentLimit : 0;
 
-  const handleUpgrade = async (tier: string) => {
-    if (status !== 'authenticated') {
-      signIn('google');
+  const handleUpgrade = async (tier: SubscriptionTier) => {
+    if (tier === 'FREE') return;
+    if (!isAuthenticated) {
+      router.push('/login?callbackUrl=/pricing');
       return;
     }
 
+    setUpgradingTo(tier);
     try {
-      setUpgradingTo(tier);
-      if (tier === 'PAY_PER_ANALYSIS') {
-        const res = await apiClient.purchaseCredits(1);
-        if (res.checkout_url) {
-            window.location.href = res.checkout_url;
-            return;
-        }
-        await update();
-        setNotification({ type: 'success', text: 'Successfully purchased 1 analysis credit!' });
-      } else {
-        const res = await apiClient.upgradeSubscription(tier);
-        if (res.checkout_url) {
-            window.location.href = res.checkout_url;
-            return;
-        }
-        await update();
-        setNotification({ type: 'success', text: `Successfully upgraded to ${tier}!` });
-      }
+      const { checkout_url } = tier === 'PAY_PER_ANALYSIS'
+        ? await apiClient.purchaseCredits(1)
+        : await apiClient.upgradeSubscription(tier);
+      window.location.assign(checkout_url);
     } catch (error) {
-      if (error instanceof Error && error.message.includes('Stripe payments are not yet enabled')) {
-          setNotification({ type: 'error', text: 'Billing is currently in Sandbox preparation mode. Real payments are not yet enabled for this environment.' });
-      } else {
-          setNotification({ type: 'error', text: error instanceof Error ? error.message : 'Action failed' });
+      const status = error instanceof ApiError ? error.status : undefined;
+      if (status === 501) {
+        setNotification({ message: "Payments aren't live yet — we're finishing setup. Your free analyses still work in the meantime." });
+      } else if (status !== 401) {
+        setNotification({ message: error instanceof Error ? error.message : 'Action failed' });
       }
-    } finally {
       setUpgradingTo(null);
-      setTimeout(() => setNotification(null), 5000);
     }
   };
 
@@ -78,9 +90,15 @@ export default function PricingPage() {
         
         {/* Header section */}
         <div className="text-center max-w-3xl mx-auto mb-16 relative">
+          <Suspense fallback={null}>
+            <CheckoutCancelledNotice />
+          </Suspense>
           {notification && (
-            <div className={cn("absolute -top-12 left-1/2 -translate-x-1/2 px-4 py-2 rounded-lg text-sm font-medium shadow-lg animate-fade-in z-50 whitespace-nowrap", notification.type === 'success' ? "bg-green-500/10 text-green-500 border border-green-500/20" : "bg-red-500/10 text-red-500 border border-red-500/20")}>
-              {notification.text}
+            <div role="alert" className="mb-6 flex items-center justify-between gap-4 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-left text-sm text-red-500">
+              <p>{notification.message}</p>
+              <button type="button" aria-label="Dismiss notification" onClick={() => setNotification(null)} className="shrink-0">
+                <X className="h-4 w-4" />
+              </button>
             </div>
           )}
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight mb-4">
@@ -92,7 +110,7 @@ export default function PricingPage() {
         </div>
 
         {/* Current Usage Widget */}
-        {status === 'authenticated' && (
+        {isAuthenticated && (
           <div className="max-w-2xl mx-auto mb-16 bg-bg-secondary border border-border-default rounded-xl p-6 shadow-sm">
             <h2 className="text-lg font-semibold mb-2">Your Current Usage</h2>
             <div className="flex justify-between items-center mb-4">
@@ -107,9 +125,9 @@ export default function PricingPage() {
               <div 
                 className={cn(
                   "h-2.5 rounded-full transition-all duration-500",
-                  (analysesUsed / currentLimit) > 0.8 ? "bg-red-500" : "bg-accent-primary"
+                  usageRatio > 0.8 ? "bg-red-500" : "bg-accent-primary"
                 )}
-                style={{ width: `${Math.min(100, (analysesUsed / currentLimit) * 100)}%` }}
+                style={{ width: `${Math.min(100, usageRatio * 100)}%` }}
               ></div>
             </div>
             {userTier !== 'PAY_PER_ANALYSIS' && (
@@ -135,7 +153,7 @@ export default function PricingPage() {
         {/* Pricing Cards */}
         <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-8 max-w-7xl mx-auto">
           {PLANS.map((plan) => {
-            const isCurrentPlan = userTier === plan.tier;
+            const isCurrentPlan = isAuthenticated && userTier === plan.tier;
             const isDowngrade = getPlanRank(plan.tier) < getPlanRank(userTier);
             const isUpgradingThis = upgradingTo === plan.tier;
 
@@ -191,7 +209,7 @@ export default function PricingPage() {
 
                 <button
                   onClick={() => handleUpgrade(plan.tier)}
-                  disabled={isCurrentPlan || upgradingTo !== null}
+                  disabled={plan.tier === 'FREE' || isCurrentPlan || upgradingTo !== null || status === 'loading'}
                   className={cn(
                     "w-full py-3 px-4 rounded-lg font-medium transition-all duration-300 flex justify-center items-center gap-2 border",
                     isCurrentPlan 
@@ -206,13 +224,15 @@ export default function PricingPage() {
                   {isUpgradingThis && <Loader2 className="h-4 w-4 animate-spin" />}
                   {isCurrentPlan 
                     ? '✓ Current Plan'
-                    : plan.tier === 'PAY_PER_ANALYSIS'
-                      ? (status !== 'authenticated' ? 'Sign In to Buy' : 'Buy 1 Credit')
-                      : isDowngrade
-                        ? (plan.tier === 'FREE' ? 'Switch to Free' : 'Switch Plan')
-                        : status !== 'authenticated'
-                          ? 'Sign In to Select'
-                          : 'Upgrade'}
+                    : plan.tier === 'FREE'
+                      ? 'Free Plan'
+                      : plan.tier === 'PAY_PER_ANALYSIS'
+                        ? (!isAuthenticated ? 'Sign In to Buy' : 'Buy 1 Credit')
+                        : isDowngrade
+                          ? 'Switch Plan'
+                          : !isAuthenticated
+                            ? 'Sign In to Select'
+                            : 'Upgrade'}
                 </button>
               </div>
             );
