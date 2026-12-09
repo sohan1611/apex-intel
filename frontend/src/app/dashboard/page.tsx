@@ -13,12 +13,11 @@ import {
   Activity,
   CreditCard,
   Clock,
-  Cpu,
   ArrowRight,
   ShieldCheck,
   Zap,
   Lock,
-  Globe,
+  Mail,
   Star,
   X,
 } from 'lucide-react';
@@ -391,24 +390,12 @@ function DashboardContent() {
           {/* Account Health */}
           <div className="rounded-xl border border-border-default bg-bg-secondary p-5 flex flex-col shadow-sm">
             <h2 className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-4">Account Health</h2>
-            <div className="space-y-3 text-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-text-primary flex items-center gap-2"><Globe className="h-4 w-4 text-text-muted" /> Google Connected</span>
-                <CheckCircle2 className="h-4 w-4 text-status-completed" />
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-text-primary flex items-center gap-2"><CreditCard className="h-4 w-4 text-text-muted" /> Subscription Active</span>
-                <CheckCircle2 className="h-4 w-4 text-status-completed" />
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-text-primary flex items-center gap-2"><Lock className="h-4 w-4 text-text-muted" /> Reports Private</span>
-                <CheckCircle2 className="h-4 w-4 text-status-completed" />
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-text-primary flex items-center gap-2"><Cpu className="h-4 w-4 text-text-muted" /> Backend Online</span>
-                <CheckCircle2 className="h-4 w-4 text-status-completed" />
-              </div>
-            </div>
+            {backendUser?.email && (
+              <p className="flex items-center gap-2 text-sm text-text-primary">
+                <Mail className="h-4 w-4 shrink-0 text-text-muted" aria-hidden="true" />
+                <span className="min-w-0 break-all">Signed in as {backendUser.email}</span>
+              </p>
+            )}
           </div>
 
           {/* User Insights */}

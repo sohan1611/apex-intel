@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { Navbar } from '@/components/layout/Navbar';
 import ReportSidebar from './ReportSidebar';
 import MobileTabBar from './MobileTabBar';
@@ -46,7 +47,11 @@ function formatLargeNumber(n: number | undefined | null): string {
   return `$${n}`;
 }
 
-export default function ReportView({ report, mode = 'live' }: { report: FullReport; mode?: 'live' | 'sample' }) {
+export default function ReportView({ report, mode = 'live', banner }: {
+  report: FullReport;
+  mode?: 'live' | 'sample';
+  banner?: ReactNode;
+}) {
   const isLive = mode === 'live';
   const lockedSections = isLive ? report.locked_sections ?? [] : [];
   const scoreLocked = lockedSections.includes('score_breakdown');
@@ -73,8 +78,9 @@ export default function ReportView({ report, mode = 'live' }: { report: FullRepo
   };
 
   return (
-    <div className={`report-view min-h-screen bg-bg-primary ${isLive ? 'pt-14' : '[--report-navbar-height:0px]'}`}>
-      {isLive && <div className="report-navigation"><Navbar /></div>}
+    <div className="report-view min-h-screen bg-bg-primary pt-14">
+      <div className="report-navigation"><Navbar /></div>
+      {banner}
 
       {/* Sticky Jump-to-Section Bar */}
       <div className="report-navigation hidden lg:block sticky top-[var(--report-navbar-height,3.5rem)] z-40 bg-bg-secondary border-b border-border-default lg:ml-56">

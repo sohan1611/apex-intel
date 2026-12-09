@@ -77,3 +77,15 @@ Full transcripts live elsewhere: architect side = Claude Code session history; e
 - Codex: 17 files changed + 3 new libs. tsc/eslint clean. Reported that its sandbox was denied writes to `middleware.ts` and `types/next-auth.d.ts` (ACLs are normal — sandbox path policy).
 - Architect direct edit (escalation — Codex could not write the file): `middleware.ts` matcher `/reports` → `/reports/:path*` (Compare was unprotected) and `authorized` now requires `token.backendAccessToken`. `next-auth.d.ts` needed no change.
 - Review: **verified pass.** `tsc --noEmit` clean, `eslint src --quiet` 0 errors (was 4), `next build` succeeds.
+
+## 2026-12-10 — Work order 7 (Claude → Codex, gpt-6.2-sol high): report page, compare, sample report, SEO
+
+- Task: shared `ReportView` (live/sample) with `LockedSection` upsell, 404/failed/running states on `/report/[id]`, print-to-PDF export, public `/sample-report`, real-data Compare (`?ids=`, up to 4), landing CTAs → sample report, drop fake TRUSTED_BY, `SITE_URL` + metadataBase + sitemap + robots.
+- Codex: new `features/report/ReportView.tsx`, `LockedSection.tsx`, `lib/sample-report.ts`, `lib/site.ts`, `app/sample-report`, `app/robots.ts`; compare page rewritten on `useQueries`.
+- Review: **verified pass.** tsc clean, eslint 0 errors, `next build` lists `/sample-report` and `/robots.txt`; sitemap emits only public routes.
+
+## 2026-12-10 — Work order 8 (Claude → Codex, gpt-6.2-sol medium): fixes from the browser walkthrough
+
+- Found by Claude driving the production build locally (signup → dashboard → analyze → failed-run refund → reports → report → compare → sample report): the public sample report had no navbar (dead end for visitors), and the dashboard showed a hard-coded "Google Connected ✓" to every user.
+- Codex: navbar rendered in both ReportView modes with the banner below it; Account Health now shows "Signed in as <email>" and drops the other unchecked claims.
+- Review: **verified pass.** tsc/eslint clean, rebuilt, re-checked both pages in the browser.
