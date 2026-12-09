@@ -24,6 +24,7 @@ Key concepts
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 
@@ -34,7 +35,10 @@ from backend.core.ratelimit import get_rate_limit_key
 from slowapi.errors import RateLimitExceeded
 
 from backend.config.settings import settings
-from backend.db.connection import init_db
+from backend.core.usage import reconcile_stale_analyses
+from backend.db.connection import async_session_maker, init_db
+
+logger = logging.getLogger(__name__)
 
 limiter = Limiter(key_func=get_rate_limit_key)
 
@@ -61,9 +65,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     everything **after** ``yield`` runs on shutdown.
     """
     # ── Startup ──────────────────────────────────────────────────────────
-    # Create all database tables that don't exist yet (development only)
-    if settings.DEBUG:
-        await init_db()
+    try:
+        # Create all database tables that don't exist yet (development only)
+        if settings.DEBUG:
+            await init_db()
+        async with async_session_maker() as session:
+            await reconcile_stale_analyses(session)
+    except Exception:
+        logger.warning("Database startup work could not finish", exc_info=True)
 
     yield  # ← The application is running and serving requests here.
 

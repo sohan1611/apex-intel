@@ -58,3 +58,34 @@ Full transcripts live elsewhere: architect side = Claude Code session history; e
 - Codex (round 2): added `frontend/src/types/next-auth.d.ts` augmenting the `JWT` and `Session` interfaces with the fields the callbacks actually assign. `tsc` clean. Claimed to fix the mangled indentation in `api-client.ts` but did not.
 - Architect direct edit: fixed that indentation by hand after two failed Codex attempts, per the escalation rule. Whitespace only — no behaviour change — plus a comment explaining why the token check is there.
 - Review: **verified pass.** `tsc --noEmit` clean; backend suite 39/4/0; `npm run build` succeeds and registers `ƒ Proxy (Middleware)`. Drove the actual production build: `/dashboard`, `/reports`, `/analyze`, `/report/abc`, `/analysis/abc`, `/admin` all return **307 → `/login?callbackUrl=…`** while logged out; `/`, `/login`, `/signup`, `/pricing` all return 200. That closes the reported "browse the site without signing in" hole.
+
+## 2026-12-10 — Launch-readiness audit (Claude)
+
+- Sohan: Vercel account suspended (402) until it reopens Jan 2; hunt remaining problems and make the site user-ready. Codex model switched to `gpt-6.2-sol` at Sohan's request (effort chosen per work order).
+- Render probe: `autoDeploy` is **off**; production still runs PR #1 (Aug 5). PRs #2/#3 were merged but never deployed — that is why billing/admin still 404 live.
+- Audit found, among others: every completed report 500s (gating called with a tier string instead of a User), failed analyses never refunded (orchestrator swallowed errors), Stripe checkout broken (`stripe_price_env` attribute doesn't exist; success URL hard-coded to localhost), Google sign-in duplicates email users, case-sensitive emails, signup crash on 422 array detail, dashboard/reports library reading camelCase fields the backend never sends (raw UUIDs, no scores/dates), Compare page always showing mock companies, landing "View Sample Report" pointing at a protected fake ID, OpenGraph/sitemap pointing at an unrelated company's domain (apexintel.app).
+
+## 2026-12-10 — Work order 5 (Claude → Codex, gpt-6.2-sol xhigh): backend launch fixes
+
+- Task: report gating crash, refunds on every failure path, stale-analysis reconciliation, billing (price env, FRONTEND_URL redirects, 501 pass-through, tier/amount validation), auth (email normalization, registration validation, Google account linking, fail-closed audience), `User.reports` → noload, DB-free tests.
+- Codex: 15 backend files + `core/errors.py`, `core/usage.py`, `tests/test_launch_readiness.py`. Clean scope.
+- Review: **verified pass.** `import backend.main` OK; suite 75 passed / 4 skipped (was 39/4). Ran migrations from scratch on a throwaway `postgres:17` container, then 76 passed / 3 skipped. Drove a live local uvicorn against it: 19/19 E2E checks (validation, case-insensitive login, Google 503 when unconfigured, billing 400/501, analysis fails → quota refunded, sanitized error_log, ownership 404s). Seeded a completed report: FREE user sees score + justification with sub-scores null and `locked_sections`; PRO sees all; FREE user whose report ran `full` sees all; stale report → failed + refunded.
+
+## 2026-12-10 — Work order 6 (Claude → Codex, gpt-6.2-sol high): frontend data, auth, billing UX
+
+- Task: normalize backend snake_case reports, `useMe()` fresh account data, Stripe return/cancel handling, status-based error messages, honest pipeline phases, signup crash fix, navbar Sign In → /login, middleware hardening, 7-day session, no 4xx retries.
+- Codex: 17 files changed + 3 new libs. tsc/eslint clean. Reported that its sandbox was denied writes to `middleware.ts` and `types/next-auth.d.ts` (ACLs are normal — sandbox path policy).
+- Architect direct edit (escalation — Codex could not write the file): `middleware.ts` matcher `/reports` → `/reports/:path*` (Compare was unprotected) and `authorized` now requires `token.backendAccessToken`. `next-auth.d.ts` needed no change.
+- Review: **verified pass.** `tsc --noEmit` clean, `eslint src --quiet` 0 errors (was 4), `next build` succeeds.
+
+## 2026-12-10 — Work order 7 (Claude → Codex, gpt-6.2-sol high): report page, compare, sample report, SEO
+
+- Task: shared `ReportView` (live/sample) with `LockedSection` upsell, 404/failed/running states on `/report/[id]`, print-to-PDF export, public `/sample-report`, real-data Compare (`?ids=`, up to 4), landing CTAs → sample report, drop fake TRUSTED_BY, `SITE_URL` + metadataBase + sitemap + robots.
+- Codex: new `features/report/ReportView.tsx`, `LockedSection.tsx`, `lib/sample-report.ts`, `lib/site.ts`, `app/sample-report`, `app/robots.ts`; compare page rewritten on `useQueries`.
+- Review: **verified pass.** tsc clean, eslint 0 errors, `next build` lists `/sample-report` and `/robots.txt`; sitemap emits only public routes.
+
+## 2026-12-10 — Work order 8 (Claude → Codex, gpt-6.2-sol medium): fixes from the browser walkthrough
+
+- Found by Claude driving the production build locally (signup → dashboard → analyze → failed-run refund → reports → report → compare → sample report): the public sample report had no navbar (dead end for visitors), and the dashboard showed a hard-coded "Google Connected ✓" to every user.
+- Codex: navbar rendered in both ReportView modes with the banner below it; Account Health now shows "Signed in as <email>" and drops the other unchecked claims.
+- Review: **verified pass.** tsc/eslint clean, rebuilt, re-checked both pages in the browser.

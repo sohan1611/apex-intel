@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, FormEvent, useEffect } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -23,7 +23,10 @@ import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { StatusBadge } from '@/components/ui/StatusBadge';
-import { useAnalyze, useReports } from '@/hooks/use-api';
+import { useAnalyze, useMe, useReports } from '@/hooks/use-api';
+import { ApiError } from '@/lib/api-client';
+import type { BackendUser } from '@/lib/api-types';
+import { getPlanConfig } from '@/lib/subscription';
 import { useSession } from 'next-auth/react';
 
 // -- Helpers --
@@ -37,7 +40,19 @@ function isValidUrl(str: string): boolean {
   }
 }
 
-
+function getAnalyzeErrorMessage(error: Error): string {
+  switch ((error as ApiError).status) {
+    case 403:
+    case 503:
+      return error.message;
+    case 429:
+      return "You're sending analyses too quickly. Please wait a minute and try again.";
+    case 408:
+      return 'The server took too long to respond. It may be waking up — please try again in a moment.';
+    default:
+      return 'Something went wrong while starting your analysis. Please try again.';
+  }
+}
 
 // -- Example data --
 
@@ -74,7 +89,7 @@ const ANALYSIS_PILLS: { icon: React.ReactNode; label: string }[] = [
 const TIPS = [
   'Include target market and revenue model for best results',
   'URLs are scraped for company data automatically',
-  'Analysis takes 2-3 minutes with 9 specialized agents',
+  'Most analyses finish in 2–4 minutes.',
 ];
 
 // -- Page component --
@@ -88,19 +103,20 @@ export default function AnalyzePage() {
   const [urlValue, setUrlValue] = useState('');
   const [urlTouched, setUrlTouched] = useState(false);
 
-  const { status } = useSession();
+  const { data: session } = useSession();
+  const { data: account } = useMe();
   const analyzeMutation = useAnalyze();
   const { data: reportsData } = useReports();
 
-  useEffect(() => {
-    if (status === 'unauthenticated') {
-      router.push('/login?callbackUrl=/analyze');
-    }
-  }, [status, router]);
+  const user = account ?? (session?.user as Partial<BackendUser> | undefined);
+  const limit = getPlanConfig(user?.tier).monthlyLimit;
+  const remaining = Math.max(0, limit - (user?.analyses_used ?? 0)) + (user?.purchased_credits ?? 0);
+  const quotaExhausted = user != null && !user.is_admin && remaining === 0;
+  const analyzeError = analyzeMutation.error;
 
   const currentValue = mode === 'text' ? textValue : urlValue;
   const isUrlInvalid = mode === 'url' && urlTouched && urlValue.length > 0 && !isValidUrl(urlValue);
-  const isDisabled = currentValue.trim().length === 0 || (mode === 'url' && !isValidUrl(urlValue)) || analyzeMutation.isPending;
+  const isDisabled = currentValue.trim().length === 0 || (mode === 'url' && !isValidUrl(urlValue)) || analyzeMutation.isPending || quotaExhausted;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -242,17 +258,28 @@ export default function AnalyzePage() {
               )}
             </button>
 
+            {analyzeError && (
+              <p role="alert" className="mt-2 text-center text-xs text-signal-weak">
+                {getAnalyzeErrorMessage(analyzeError)}
+                {(analyzeError as ApiError).status === 403 && (
+                  <> <Link href="/pricing" className="underline">View plans</Link></>
+                )}
+              </p>
+            )}
+
+            {quotaExhausted ? (
+              <p className="mt-2 text-center text-xs text-signal-weak">
+                You've used all analyses for this month.{' '}
+                <Link href="/pricing" className="underline">View plans</Link>
+              </p>
+            ) : user && (
+              <p className="mt-2 text-center text-xs text-text-secondary">
+                {user.is_admin ? 'Unlimited analyses' : `${remaining} ${remaining === 1 ? 'analysis' : 'analyses'} remaining this month`}
+              </p>
+            )}
+
             <p className="text-xs text-text-tertiary mt-2 text-center">
-              {analyzeMutation.isError && (
-                <span className="text-signal-weak block mb-1">
-                  {analyzeMutation.error?.message?.includes('429')
-                    ? 'AI capacity is temporarily busy. Please try again in a few minutes.'
-                    : analyzeMutation.error?.message?.includes('403')
-                    ? 'Your current plan does not allow this action.'
-                    : 'Something went wrong while generating your report. Please try again.'}
-                </span>
-              )}
-              Estimated analysis time: ~2-3 minutes
+              Most analyses finish in 2–4 minutes.
             </p>
           </form>
 
@@ -327,13 +354,13 @@ export default function AnalyzePage() {
               </h3>
               <div className="rounded-lg border border-border-default bg-bg-secondary overflow-hidden divide-y divide-border-default">
                 {recentReports.map((report) => {
-                  const displayName = report.input_content ?? report.id;
-                  const signal = report.investment_signal;
-                  const dateStr = report.created_at ?? '';
+                  const displayName = report.title ?? 'Untitled analysis';
+                  const signal = report.investmentSignal;
+                  const dateStr = report.createdAt;
                   return (
                     <Link
                       key={report.id}
-                      href={`/report/${report.id}`}
+                      href={report.status === 'completed' ? `/report/${report.id}` : `/analysis/${report.id}`}
                       className="flex items-center justify-between px-4 py-3.5 hover:bg-bg-tertiary/30 transition-colors group"
                     >
                       <div className="flex items-center gap-3 min-w-0">

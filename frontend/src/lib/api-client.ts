@@ -1,5 +1,8 @@
-import { AnalyzeRequest, AnalyzeResponse, AnalysisStatus } from './api-types';
-import { FullReport, ReportListItem } from '@/types/report';
+import { getSession, signOut } from 'next-auth/react';
+import type { AnalyzeRequest, AnalyzeResponse, AnalysisStatus, BackendUser } from './api-types';
+import { extractErrorMessage } from './errors';
+import { normalizeFullReport, normalizeListItem } from './report-normalize';
+import type { FullReport, ReportListItem } from '@/types/report';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -9,21 +12,18 @@ if (!API_BASE_URL) {
   }
 }
 
-
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
     this.name = 'ApiError';
   }
 }
 
-import { getSession, signOut } from 'next-auth/react';
-
 async function fetchApi<T>(endpoint: string, options: RequestInit & { timeout?: number; retries?: number } = {}): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`;
   
   const session = await getSession();
-  const token = (session as { accessToken?: string })?.accessToken;
+  const token = session?.accessToken;
 
   const { timeout = 15000, retries = 0, ...fetchOptions } = options;
   
@@ -58,12 +58,7 @@ async function fetchApi<T>(endpoint: string, options: RequestInit & { timeout?: 
 
         let errorMessage = `API Error: ${response.status} ${response.statusText}`;
         try {
-          const errorData = await response.json();
-          if (errorData.detail) {
-            errorMessage = Array.isArray(errorData.detail) 
-              ? errorData.detail.map((d: { msg: string }) => d.msg).join(', ') 
-              : errorData.detail;
-          }
+          errorMessage = extractErrorMessage(await response.json(), errorMessage);
         } catch {
           // Ignore if no JSON body
         }
@@ -111,24 +106,30 @@ export const apiClient = {
     return fetchApi<AnalysisStatus>(`/api/v1/analyze/${id}/status`);
   },
 
-  getReport: (id: string): Promise<FullReport> => {
-    return fetchApi<FullReport>(`/api/v1/report/${id}`);
+  getMe: async (): Promise<BackendUser> => {
+    const { user } = await fetchApi<{ user: BackendUser }>('/api/v1/auth/me');
+    return user;
+  },
+
+  getReport: async (id: string): Promise<FullReport> => {
+    const raw = await fetchApi<FullReport | Omit<AnalysisStatus, 'analysis_id'>>(`/api/v1/report/${id}`);
+    return normalizeFullReport('id' in raw ? raw : { ...raw, id });
   },
 
   getReports: async (): Promise<ReportListItem[]> => {
     const res = await fetchApi<{ reports: ReportListItem[]; total: number }>('/api/v1/reports');
-    return res.reports ?? [];
+    return (res.reports ?? []).map(normalizeListItem);
   },
 
-  upgradeSubscription: async (tier: string): Promise<{ message: string; new_tier: string; checkout_url?: string }> => {
-    return fetchApi<{ message: string; new_tier: string; checkout_url?: string }>('/api/v1/billing/upgrade', {
+  upgradeSubscription: (tier: 'PRO_LITE' | 'PRO'): Promise<{ checkout_url: string }> => {
+    return fetchApi<{ checkout_url: string }>('/api/v1/billing/upgrade', {
       method: 'POST',
       body: JSON.stringify({ tier }),
     });
   },
 
-  purchaseCredits: async (amount: number): Promise<{ message: string; purchased_credits: number; checkout_url?: string }> => {
-    return fetchApi<{ message: string; purchased_credits: number; checkout_url?: string }>('/api/v1/billing/credits', {
+  purchaseCredits: (amount: number): Promise<{ checkout_url: string }> => {
+    return fetchApi<{ checkout_url: string }>('/api/v1/billing/credits', {
       method: 'POST',
       body: JSON.stringify({ amount }),
     });

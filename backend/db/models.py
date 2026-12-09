@@ -108,7 +108,7 @@ class User(Base):
         "Report",
         back_populates="user",
         cascade="all, delete-orphan",
-        lazy="selectin",
+        lazy="noload",
     )
 
 
@@ -173,7 +173,7 @@ class CreditUsageHistory(Base):
         nullable=False,
     )
     amount: Mapped[int] = mapped_column(nullable=False) # Positive for purchase, negative for usage
-    transaction_type: Mapped[str] = mapped_column(String(50), nullable=False) # PURCHASE, USAGE
+    transaction_type: Mapped[str] = mapped_column(String(50), nullable=False) # PURCHASE, USAGE, REFUND
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 

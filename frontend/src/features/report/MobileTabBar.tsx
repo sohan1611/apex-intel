@@ -61,7 +61,7 @@ export default function MobileTabBar() {
   }, []);
 
   return (
-    <div className="lg:hidden sticky top-14 z-40 bg-bg-secondary/95 backdrop-blur-md border-b border-border-default">
+    <div className="report-navigation lg:hidden sticky top-[var(--report-navbar-height,3.5rem)] z-40 bg-bg-secondary/95 backdrop-blur-md border-b border-border-default">
       <nav className="flex overflow-x-auto scrollbar-none px-2 py-1.5 gap-0.5">
         {SECTIONS.map((section) => {
           const isActive = activeId === section.id;

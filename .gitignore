@@ -75,3 +75,7 @@ Thumbs.db
 desktop.ini
 
 .vercel
+
+# Python bytecode (any depth)
+__pycache__/
+*.py[cod]

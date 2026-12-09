@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { SessionProvider } from 'next-auth/react';
+import { ApiError } from '@/lib/api-client';
 
 /**
  * Application-wide providers wrapper.
@@ -16,7 +17,7 @@ export function Providers({ children }: { children: ReactNode }) {
         defaultOptions: {
           queries: {
             staleTime: 30 * 1000, // 30 seconds
-            retry: 2,
+            retry: (count, err) => !(err instanceof ApiError && err.status >= 400 && err.status < 500) && count < 2,
             refetchOnWindowFocus: false,
           },
         },

@@ -22,6 +22,7 @@ from typing import Any, Sequence
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import lazyload
 
 from backend.db.models import (
     Assumption,
@@ -80,8 +81,9 @@ class ReportRepository:
             status="queued",
         )
         self._session.add(report)
-        await self._session.commit()
+        await self._session.flush()
         await self._session.refresh(report)
+        await self._session.commit()
 
         logger.info("Created report %s (status=queued)", report.id)
         return report
@@ -90,7 +92,7 @@ class ReportRepository:
     #  READ — single report
     # ─────────────────────────────────────────────────────────────────
     async def get_report_by_id(
-        self, report_id: str
+        self, report_id: str, *, for_update: bool = False
     ) -> Report | None:
         """
         Fetch a single report by its UUID.
@@ -111,7 +113,9 @@ class ReportRepository:
             logger.warning("Invalid UUID format: %s", report_id)
             return None
 
-        stmt = select(Report).where(Report.id == uid)
+        stmt = select(Report).where(Report.id == uid).execution_options(populate_existing=True)
+        if for_update:
+            stmt = stmt.options(lazyload("*")).with_for_update()
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 

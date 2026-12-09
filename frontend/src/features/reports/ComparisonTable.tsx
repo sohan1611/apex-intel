@@ -35,6 +35,14 @@ interface RowGroup {
 /*  Row definitions                                                    */
 /* ------------------------------------------------------------------ */
 
+function renderSubScore(value: number | null | undefined, max: number) {
+  return <span className="font-mono">{value == null ? '—' : `${value}/${max}`}</span>;
+}
+
+function getContradictionCount(report: FullReport) {
+  return report.locked_sections?.includes('contradictions') ? null : report.contradictionCount ?? 0;
+}
+
 const ROW_GROUPS: RowGroup[] = [
   {
     title: 'Verdict',
@@ -78,41 +86,25 @@ const ROW_GROUPS: RowGroup[] = [
       {
         label: 'Market Opportunity',
         getValue: (r) => r.scoreBreakdown?.marketOpportunity ?? null,
-        render: (r) => (
-          <span className="font-mono">
-            {r.scoreBreakdown?.marketOpportunity ?? '—'}/30
-          </span>
-        ),
+        render: (r) => renderSubScore(r.scoreBreakdown?.marketOpportunity, 30),
         kind: 'fraction',
       },
       {
         label: 'Competition Intensity',
         getValue: (r) => r.scoreBreakdown?.competitionIntensity ?? null,
-        render: (r) => (
-          <span className="font-mono">
-            {r.scoreBreakdown?.competitionIntensity ?? '—'}/25
-          </span>
-        ),
+        render: (r) => renderSubScore(r.scoreBreakdown?.competitionIntensity, 25),
         kind: 'fraction',
       },
       {
         label: 'Execution Feasibility',
         getValue: (r) => r.scoreBreakdown?.executionFeasibility ?? null,
-        render: (r) => (
-          <span className="font-mono">
-            {r.scoreBreakdown?.executionFeasibility ?? '—'}/20
-          </span>
-        ),
+        render: (r) => renderSubScore(r.scoreBreakdown?.executionFeasibility, 20),
         kind: 'fraction',
       },
       {
         label: 'Risk Exposure',
         getValue: (r) => r.scoreBreakdown?.riskExposure ?? null,
-        render: (r) => (
-          <span className="font-mono">
-            {r.scoreBreakdown?.riskExposure ?? '—'}/25
-          </span>
-        ),
+        render: (r) => renderSubScore(r.scoreBreakdown?.riskExposure, 25),
         kind: 'fraction',
       },
     ],
@@ -136,9 +128,9 @@ const ROW_GROUPS: RowGroup[] = [
       },
       {
         label: 'Contradictions',
-        getValue: (r) => r.contradictionCount ?? 0,
+        getValue: getContradictionCount,
         render: (r) => (
-          <span className="font-mono">{r.contradictionCount ?? 0}</span>
+          <span className="font-mono">{getContradictionCount(r) ?? '—'}</span>
         ),
         kind: 'count',
         higherIsWorse: true,
@@ -207,14 +199,11 @@ function DesktopTable({ reports }: { reports: FullReport[] }) {
                 key={r.id}
                 className="px-5 py-4 text-center min-w-[180px]"
               >
-                <p className="text-sm font-semibold text-text-primary truncate max-w-[180px] mx-auto">
-                  {r.companyName}
-                </p>
                 <Link
                   href={`/report/${r.id}`}
-                  className="text-xs text-accent-primary hover:underline mt-0.5 inline-block"
+                  className="block text-sm font-semibold text-text-primary hover:text-accent-primary hover:underline truncate max-w-[180px] mx-auto"
                 >
-                  View Report →
+                  {r.companyName}
                 </Link>
               </th>
             ))}

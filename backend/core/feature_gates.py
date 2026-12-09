@@ -1,4 +1,5 @@
 from fastapi import HTTPException, status
+from backend.config.settings import settings
 from backend.core.enums import SubscriptionTier
 from backend.db.models import User
 from backend.core.subscription import get_plan_config
@@ -44,6 +45,17 @@ def can_view_assumptions(user: User, using_credit: bool = False) -> bool:
         if "assumptions" in feature.name.lower() and feature.included:
             return True
     return False
+
+def get_locked_report_sections(user: User, report_pipeline_mode: str | None) -> list[str]:
+    if report_pipeline_mode == settings.ANALYSIS_MODE_FULL:
+        return []
+
+    locked_sections = []
+    if not can_view_assumptions(user):
+        locked_sections.extend(["assumptions", "contradictions"])
+    if not can_view_score_breakdown(user):
+        locked_sections.append("score_breakdown")
+    return locked_sections
 
 def can_generate_investor_memo(user: User, using_credit: bool = False) -> bool:
     return can_use_nine_agent_pipeline(user, using_credit)

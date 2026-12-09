@@ -2,12 +2,12 @@ from fastapi import APIRouter, Depends, HTTPException, status, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 import logging
+from typing import Literal
 
 from backend.db.connection import get_db
 from backend.db.models import User
 from backend.core.security import get_current_user
 from backend.core.enums import SubscriptionTier
-from backend.core.subscription import SUBSCRIPTION_PLANS
 from backend.core.billing.stripe_adapter import StripeAdapter
 from backend.core.billing.service import BillingService
 from backend.core.billing.exceptions import DuplicateWebhookError
@@ -16,6 +16,14 @@ from backend.config.settings import settings
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Billing"])
+
+def build_billing_urls(kind: Literal["upgrade", "purchase"]) -> tuple[str, str]:
+    frontend_url = settings.FRONTEND_URL.rstrip("/")
+    return (
+        f"{frontend_url}/dashboard?{kind}=success",
+        f"{frontend_url}/pricing?{kind}=cancelled",
+    )
+
 
 def get_billing_provider():
     if settings.PAYMENT_PROVIDER.lower() == "stripe":
@@ -37,7 +45,7 @@ class UpgradeRequest(BaseModel):
 class UpgradeResponse(BaseModel):
     message: str
     new_tier: str
-    checkout_url: str = None
+    checkout_url: str | None = None
 
 class CreditPurchaseRequest(BaseModel):
     amount: int
@@ -45,7 +53,7 @@ class CreditPurchaseRequest(BaseModel):
 class CreditPurchaseResponse(BaseModel):
     message: str
     purchased_credits: int
-    checkout_url: str = None
+    checkout_url: str | None = None
 
 @router.post("/upgrade", response_model=UpgradeResponse)
 async def upgrade_subscription(
@@ -61,21 +69,24 @@ async def upgrade_subscription(
             detail="Invalid subscription tier.",
         )
         
-    if new_tier_enum not in SUBSCRIPTION_PLANS or SUBSCRIPTION_PLANS[new_tier_enum].price == 0:
+    if new_tier_enum not in (SubscriptionTier.PRO_LITE, SubscriptionTier.PRO):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot upgrade to this tier.",
         )
 
     try:
+        success_url, cancel_url = build_billing_urls("upgrade")
         checkout_url = await service.create_subscription_checkout(
             tier=new_tier_enum,
             user_id=str(current_user.id),
-            success_url='http://localhost:3000/dashboard?upgrade=success',
-            cancel_url='http://localhost:3000/pricing?upgrade=cancelled'
+            success_url=success_url,
+            cancel_url=cancel_url,
         )
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error creating subscription checkout: {e}")
+        logger.exception("Error creating subscription checkout: %s", e)
         raise HTTPException(status_code=500, detail="Failed to initiate checkout")
     
     return UpgradeResponse(
@@ -90,18 +101,21 @@ async def purchase_credits(
     current_user: User = Depends(get_current_user),
     service: BillingService = Depends(get_billing_service)
 ):
-    if request.amount <= 0:
-        raise HTTPException(status_code=400, detail="Amount must be positive.")
+    if not 1 <= request.amount <= 50:
+        raise HTTPException(status_code=400, detail="Amount must be between 1 and 50.")
 
     try:
+        success_url, cancel_url = build_billing_urls("purchase")
         checkout_url = await service.create_credit_checkout(
             amount=request.amount,
             user_id=str(current_user.id),
-            success_url='http://localhost:3000/dashboard?purchase=success',
-            cancel_url='http://localhost:3000/pricing?purchase=cancelled'
+            success_url=success_url,
+            cancel_url=cancel_url,
         )
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error creating credit checkout: {e}")
+        logger.exception("Error creating credit checkout: %s", e)
         raise HTTPException(status_code=500, detail="Failed to initiate checkout")
     
     return CreditPurchaseResponse(

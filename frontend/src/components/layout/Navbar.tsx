@@ -4,18 +4,24 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { BarChart3, Plus, Menu, X, LogOut, LogIn } from 'lucide-react';
-import { useSession, signIn, signOut } from 'next-auth/react';
+import { useSession, signOut } from 'next-auth/react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useMe } from '@/hooks/use-api';
+import type { BackendUser } from '@/lib/api-types';
 import { cn } from '@/lib/utils';
 import { getPlanRank } from '@/lib/subscription';
 
 /**
  * Navigation link data.
  */
-const NAV_LINKS = [
+const ACCOUNT_LINKS = [
   { href: '/dashboard', label: 'Dashboard' },
   { href: '/analyze', label: 'Analyze' },
   { href: '/reports', label: 'Reports' },
   { href: '/reports/compare', label: 'Compare' },
+];
+
+const PUBLIC_LINKS = [
   { href: '/pricing', label: 'Pricing' },
   { href: '/about', label: 'About' },
 ];
@@ -29,6 +35,20 @@ export default function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const pathname = usePathname();
   const { data: session, status } = useSession();
+  const { data: account } = useMe();
+  const queryClient = useQueryClient();
+  const user = account ?? (session?.user as Partial<BackendUser> | undefined);
+  const isAuthenticated = status === 'authenticated' && !session?.error;
+  const planRank = getPlanRank(user?.tier ?? 'FREE');
+  const upgradeLabel = planRank >= 3 ? '💳 Buy Credits' : planRank === 2 ? '🚀 Upgrade to Pro' : '✨ Upgrade';
+  const navLinks = isAuthenticated ? [...ACCOUNT_LINKS, ...PUBLIC_LINKS] : [...PUBLIC_LINKS];
+
+  if (isAuthenticated && user?.is_admin) navLinks.push({ href: '/admin', label: 'Admin' });
+
+  function handleSignOut() {
+    queryClient.clear();
+    void signOut({ callbackUrl: '/' });
+  }
 
   /**
    * Determines if a nav link is active based on the current pathname.
@@ -56,9 +76,7 @@ export default function Navbar() {
 
         {/* Desktop Navigation */}
         <div className="hidden md:flex items-center gap-1">
-          {NAV_LINKS.concat(
-            (session?.user as any)?.is_admin ? [{ href: '/admin', label: 'Admin' }] : []
-          ).map((link) => {
+          {navLinks.map((link) => {
             const active = isActive(link.href);
             return (
               <Link
@@ -81,13 +99,13 @@ export default function Navbar() {
 
           <div className="w-px h-5 bg-border-default mx-2" />
 
-          {status === 'authenticated' && session?.user ? (
+          {isAuthenticated ? (
             <div className="flex items-center gap-4 mx-2">
               <span className="text-sm font-medium text-text-secondary truncate max-w-[120px]">
-                {session.user.name}
+                {user?.name}
               </span>
               <button 
-                onClick={() => signOut()} 
+                onClick={handleSignOut}
                 className="text-text-tertiary hover:text-text-primary transition-colors flex items-center gap-1 text-sm"
                 title="Sign out"
               >
@@ -95,38 +113,36 @@ export default function Navbar() {
               </button>
             </div>
           ) : status !== 'loading' ? (
-            <button 
-              onClick={() => signIn('google')} 
+            <Link
+              href="/login"
               className="text-sm font-medium text-text-secondary hover:text-text-primary transition-colors mx-2 flex items-center gap-1.5"
             >
               <LogIn className="h-4 w-4" />
               Sign In
-            </button>
+            </Link>
           ) : (
             <div className="w-20 h-5 animate-pulse bg-bg-tertiary rounded mx-2" />
           )}
 
           <div className="w-px h-5 bg-border-default mx-2" />
 
-          {status === 'authenticated' && (
+          {isAuthenticated && (
             <Link
               href="/pricing"
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-sm font-medium bg-accent-primary hover:bg-accent-hover text-white transition-colors shadow-sm"
             >
-              {getPlanRank((session?.user as any)?.tier) >= 3 ? '💳 Buy Credits' : 
-               getPlanRank((session?.user as any)?.tier) === 2 ? '🚀 Upgrade to Pro' : 
-               '✨ Upgrade'}
+              {upgradeLabel}
             </Link>
           )}
 
           <Link
-            href="/analyze"
+            href={isAuthenticated ? '/analyze' : '/signup'}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-sm font-medium
                        bg-text-primary hover:bg-text-secondary text-bg-primary
                        transition-colors"
           >
-            <Plus className="h-4 w-4" />
-            New Analysis
+            {isAuthenticated && <Plus className="h-4 w-4" />}
+            {isAuthenticated ? 'New Analysis' : 'Get started'}
           </Link>
         </div>
 
@@ -147,9 +163,7 @@ export default function Navbar() {
         )}
       >
         <div className="px-4 py-3 space-y-1">
-          {NAV_LINKS.concat(
-            (session?.user as any)?.is_admin ? [{ href: '/admin', label: 'Admin' }] : []
-          ).map((link) => {
+          {navLinks.map((link) => {
             const active = isActive(link.href);
             return (
               <Link
@@ -168,45 +182,44 @@ export default function Navbar() {
             );
           })}
           <div className="pt-2 border-t border-border-default mt-2">
-            {status === 'authenticated' && session?.user ? (
+            {isAuthenticated ? (
               <div className="flex items-center justify-between px-3 py-3">
-                <span className="text-sm font-medium text-text-secondary">{session.user.name}</span>
+                <span className="text-sm font-medium text-text-secondary">{user?.name}</span>
                 <button 
-                  onClick={() => signOut()} 
+                  onClick={handleSignOut}
                   className="text-sm text-text-tertiary hover:text-text-primary flex items-center gap-1"
                 >
                   <LogOut className="h-4 w-4" /> Sign Out
                 </button>
               </div>
             ) : status !== 'loading' ? (
-              <button 
-                onClick={() => signIn('google')} 
+              <Link
+                href="/login"
+                onClick={() => setMobileMenuOpen(false)}
                 className="w-full text-left px-3 py-3 text-sm font-medium text-text-secondary hover:text-text-primary flex items-center gap-2"
               >
-                <LogIn className="h-4 w-4" /> Sign In with Google
-              </button>
+                <LogIn className="h-4 w-4" /> Sign In
+              </Link>
             ) : null}
 
-            {status === 'authenticated' && (
+            {isAuthenticated && (
               <Link
                 href="/pricing"
                 className="mt-2 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-sm font-medium bg-accent-primary hover:bg-accent-hover text-white transition-colors"
                 onClick={() => setMobileMenuOpen(false)}
               >
-                {getPlanRank((session?.user as any)?.tier) >= 3 ? '💳 Buy Credits' : 
-                 getPlanRank((session?.user as any)?.tier) === 2 ? '🚀 Upgrade to Pro' : 
-                 '✨ Upgrade'}
+                {upgradeLabel}
               </Link>
             )}
 
             <Link
-              href="/analyze"
+              href={isAuthenticated ? '/analyze' : '/signup'}
               className="mt-2 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-sm font-medium
                          bg-text-primary hover:bg-text-secondary text-bg-primary transition-colors"
               onClick={() => setMobileMenuOpen(false)}
             >
-              <Plus className="h-4 w-4" />
-              New Analysis
+              {isAuthenticated && <Plus className="h-4 w-4" />}
+              {isAuthenticated ? 'New Analysis' : 'Get started'}
             </Link>
           </div>
         </div>

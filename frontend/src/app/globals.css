@@ -141,3 +141,73 @@ a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visib
 .stagger-children > *:nth-child(3) { animation-delay: 200ms; }
 .stagger-children > *:nth-child(4) { animation-delay: 300ms; }
 .stagger-children > *:nth-child(5) { animation-delay: 400ms; }
+
+.report-view section[id] {
+  scroll-margin-top: calc(var(--report-navbar-height, 3.5rem) + 3rem);
+}
+
+@media print {
+  body,
+  .report-view,
+  .sample-report-banner {
+    background: #fff;
+    color: #18181b;
+  }
+
+  .report-view .report-navigation,
+  .report-view button,
+  .sample-report-actions {
+    display: none;
+  }
+
+  .report-view {
+    min-height: 0;
+    padding-top: 0;
+  }
+
+  .sample-report-banner,
+  .report-view .report-content {
+    margin-left: 0;
+  }
+
+  .report-view .report-content {
+    padding: 0;
+  }
+
+  .report-view .report-section-content {
+    max-height: none;
+    margin-top: 1rem;
+    opacity: 1;
+    overflow: visible;
+    transition: none;
+  }
+
+  .report-view :where([class*="bg-bg-"]) {
+    background-color: #f4f4f5;
+  }
+
+  .report-view :where([class*="bg-gradient"], [class*="bg-linear"]) {
+    background-image: none;
+  }
+
+  .report-view *,
+  .sample-report-banner * {
+    color: #18181b;
+  }
+
+  .report-view :where([class*="border-border-"]) {
+    border-color: #d4d4d8;
+  }
+
+  .report-view :where(.overflow-x-auto, .overflow-hidden):has(table) {
+    overflow: visible;
+  }
+
+  .report-view h2 {
+    break-after: avoid;
+  }
+
+  .report-view tr {
+    break-inside: avoid;
+  }
+}

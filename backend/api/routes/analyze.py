@@ -19,12 +19,15 @@ in main.py when the router is included via `app.include_router(...)`.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import selectinload
 
 from backend.main import limiter
@@ -32,7 +35,7 @@ from backend.core.ratelimit import get_user_rate_limit
 
 # ── Internal imports ─────────────────────────────────────────────────
 # Database session dependency
-from backend.db.connection import get_db
+from backend.db.connection import async_session_maker, get_db
 
 # Pydantic request / response models
 from backend.schemas.request import AnalyzeRequest
@@ -47,6 +50,8 @@ from backend.repository.report_repository import ReportRepository
 # The main orchestrator that runs the 5-phase agent pipeline
 from backend.core.orchestrator.main_orchestrator import MainOrchestrator
 from backend.core.security import get_current_user
+from backend.core.errors import public_error_log, user_safe_error_message
+from backend.core.usage import TERMINAL_REPORT_STATUSES, reconcile_stale_analyses, refund_analysis
 from backend.core.feature_gates import check_usage_limit, can_use_nine_agent_pipeline, can_use_premium_model
 from backend.db.models import User, CreditUsageHistory
 from backend.config.settings import settings
@@ -100,23 +105,23 @@ async def start_analysis(
     HTTPException 500
         If the database write fails or an unexpected error occurs.
     """
+    usage_committed = False
+    analysis_id: uuid.UUID | None = None
     try:
+        user_id = str(current_user.id)
         # ── Step 0: Transactional lock for Usage & Credit ────────────────
-        from sqlalchemy import select
-        from sqlalchemy.orm import selectinload
-        from datetime import datetime, timezone, timedelta
-        
+
         stmt = select(User).options(
             selectinload(User.subscription),
             selectinload(User.usage_tracking),
             selectinload(User.analysis_credits)
-        ).where(User.id == current_user.id).with_for_update()
+        ).where(User.id == current_user.id).with_for_update().execution_options(populate_existing=True)
         
         result = await db.execute(stmt)
         locked_user = result.scalar_one()
         
         # Handle monthly reset
-        now_utc = datetime.now(timezone.utc)
+        now_utc = datetime.now(UTC)
         if locked_user.usage_tracking and locked_user.usage_tracking.monthly_reset_date <= now_utc:
             locked_user.usage_tracking.analyses_used = 0
             # Advance by 30 days
@@ -146,6 +151,7 @@ async def start_analysis(
                 db.add(locked_user.usage_tracking)
             
         await db.commit()
+        usage_committed = True
 
         # ── Step 2: Persist the new report with status='queued' ──────
         # The repository returns the full ORM model (or a dict) with
@@ -153,11 +159,12 @@ async def start_analysis(
         report = await report_repo.create_report(
             input_type=payload.input_type,
             input_content=payload.content,
-            user_id=str(current_user.id),
+            user_id=user_id,
         )
 
         # Extract the report ID (UUID) that was generated
-        analysis_id: uuid.UUID = report.id
+        analysis_id = report.id
+        response = AnalyzeResponse(analysis_id=analysis_id, status="queued")
 
         logger.info(
             "Analysis queued  ▸  id=%s  input_type=%s  content_length=%d",
@@ -176,23 +183,32 @@ async def start_analysis(
             content=payload.content,
             mode=mode,
             model_name=model_name,
-            user_id=str(current_user.id),
+            user_id=user_id,
             using_credit=using_credit,
         )
 
         # ── Step 4: Return immediate response ───────────────────────
-        return AnalyzeResponse(
-            analysis_id=analysis_id,
-            status="queued",
-        )
-
-    except HTTPException:
-        # Re-raise any HTTP exceptions we explicitly created
-        raise
+        return response
 
     except Exception as exc:
-        # Catch-all for unexpected errors (DB issues, etc.)
+        if isinstance(exc, HTTPException) and not usage_committed:
+            raise
+
         logger.exception("Failed to create analysis: %s", exc)
+        if usage_committed:
+            try:
+                await db.rollback()
+                await _fail_analysis_and_refund(
+                    db,
+                    str(analysis_id) if analysis_id is not None else None,
+                    user_id,
+                    using_credit,
+                    error=str(exc),
+                    phase="submission",
+                )
+            except Exception:
+                logger.exception("Failed to refund usage after analysis submission failed")
+
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An unexpected error occurred while creating the analysis. "
@@ -238,11 +254,20 @@ async def get_analysis_status(
         On unexpected internal errors.
     """
     try:
+        owner_id = str(current_user.id)
         report_repo = ReportRepository(db)
         report = await report_repo.get_report_by_id(str(analysis_id))
 
-        # If the report doesn't exist, return a clear 404
-        if report is None or str(report.user_id) != str(current_user.id):
+        if (
+            report is not None
+            and str(report.user_id) == owner_id
+            and report.status not in TERMINAL_REPORT_STATUSES
+        ):
+            reconciled = await reconcile_stale_analyses(db, report_id=str(report.id))
+            if reconciled == 1 or getattr(inspect(report, raiseerr=False), "expired", False):
+                report = await report_repo.get_report_by_id(str(analysis_id))
+
+        if report is None or str(report.user_id) != owner_id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Analysis with id '{analysis_id}' not found.",
@@ -267,7 +292,7 @@ async def get_analysis_status(
             status=report.status,
             progress=progress,
             current_phase=current_phase,
-            error_log=report.error_log,
+            error_log=public_error_log(report.error_log),
         )
 
     except HTTPException:
@@ -281,7 +306,7 @@ async def get_analysis_status(
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to retrieve analysis status: {exc}",
+            detail="Failed to retrieve analysis status.",
         ) from exc
 
 
@@ -347,13 +372,9 @@ async def _run_analysis_pipeline(
     content: str,
     mode: str = "optimized",
     model_name: str = "gemini-2.5-flash",
-    user_id: str = None,
+    user_id: str | None = None,
     using_credit: bool = False,
 ) -> None:
-    import asyncio
-    from backend.db.connection import async_session_maker
-    from backend.db.models import User
-
     try:
         logger.info("Starting analysis pipeline for %s (user: %s)", analysis_id, user_id)
 
@@ -367,46 +388,52 @@ async def _run_analysis_pipeline(
                 mode=mode,
                 model_name=model_name,
             ),
-            timeout=300.0
+            timeout=300.0,
         )
 
         logger.info("Analysis pipeline completed for %s", analysis_id)
 
     except Exception as exc:
-        # Log the error
         logger.exception("Analysis pipeline FAILED for %s: %s", analysis_id, exc)
-        
-        async with async_session_maker() as session:
-            # 1. Update status to failed
-            repo = ReportRepository(session)
-            try:
-                await repo.update_status(analysis_id, "failed")
-                await repo.update_report_field(
+        timed_out = isinstance(exc, (asyncio.TimeoutError, TimeoutError))
+        try:
+            async with async_session_maker() as session:
+                await _fail_analysis_and_refund(
+                    session,
                     analysis_id,
-                    "error_log",
-                    {"error": str(exc), "phase": "orchestrator_timeout_or_crash"},
+                    user_id,
+                    using_credit,
+                    error="Analysis exceeded 300s timeout" if timed_out else str(exc),
+                    phase="timeout" if timed_out else "orchestrator_crash",
                 )
-            except Exception as update_err:
-                logger.exception("Failed to update error status: %s", update_err)
-                
-            # 2. Refund quota/credit
-            if user_id:
-                try:
-                    stmt = select(User).options(
-                        selectinload(User.usage_tracking),
-                        selectinload(User.analysis_credits)
-                    ).where(User.id == user_id).with_for_update()
-                    
-                    result = await session.execute(stmt)
-                    user_obj = result.scalar_one_or_none()
-                    
-                    if user_obj:
-                        if using_credit and user_obj.analysis_credits:
-                            user_obj.analysis_credits.purchased_credits += 1
-                            logger.info(f"Refunded 1 credit to user {user_id}")
-                        elif not using_credit and user_obj.usage_tracking:
-                            user_obj.usage_tracking.analyses_used = max(0, user_obj.usage_tracking.analyses_used - 1)
-                            logger.info(f"Refunded 1 monthly quota to user {user_id}")
-                        await session.commit()
-                except Exception as refund_err:
-                    logger.exception("Failed to refund quota: %s", refund_err)
+        except Exception:
+            logger.exception("Failed to record analysis failure and refund usage for %s", analysis_id)
+
+
+async def _fail_analysis_and_refund(
+    session: AsyncSession,
+    analysis_id: str | None,
+    user_id: str | None,
+    using_credit: bool,
+    *,
+    error: str,
+    phase: str,
+) -> None:
+    if analysis_id is not None:
+        repo = ReportRepository(session)
+        report = await repo.get_report_by_id(analysis_id, for_update=True)
+        if report is not None:
+            if report.status == "completed" or (report.error_log or {}).get("phase") == "interrupted":
+                # Stale reconciliation already refunded an interrupted report.
+                return
+            if phase == "timeout" or report.status != "failed":
+                report.status = "failed"
+                report.error_log = {
+                    "error": error,
+                    "phase": phase,
+                    "message": user_safe_error_message(None if phase == "timeout" else error, phase),
+                }
+
+    if user_id is not None:
+        await refund_analysis(session, user_id, using_credit)
+    await session.commit()

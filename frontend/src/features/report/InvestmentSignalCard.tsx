@@ -28,7 +28,7 @@ export default function InvestmentSignalCard({
           <span className="text-5xl font-mono font-bold text-text-primary">
             {score ?? '—'}
           </span>
-          <span className="text-2xl text-text-tertiary ml-1">/100</span>
+          {score != null && <span className="text-2xl text-text-tertiary ml-1">/100</span>}
         </div>
 
         {/* Signal badge */}
